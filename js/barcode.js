@@ -4,7 +4,7 @@
     const IF = window.IF = window.IF || {};
     const DK = () => IF._DK;
 
-    const CFG_KEY = 'if_bc_print_cfg_v3';
+    const CFG_KEY = 'if_bc_print_cfg_v4';
     const BRIDGE_URL = 'http://127.0.0.1:9123';
 
     const s = {
@@ -32,11 +32,12 @@
                 mode: parsed.mode || 'tsc_direct',
                 gap: parsed.gap !== undefined && Number.isFinite(Number(parsed.gap)) ? Number(parsed.gap) : 3.0,
                 top: parsed.top !== undefined && Number.isFinite(Number(parsed.top)) ? Number(parsed.top) : 0.0,
+                shiftX: parsed.shiftX !== undefined && Number.isFinite(Number(parsed.shiftX)) ? Number(parsed.shiftX) : 0.0,
                 textOnly: !!parsed.textOnly,
                 printer: parsed.printer || 'TSC TE244 (Copy 1)'
             };
         } catch {
-            return { mode: 'tsc_direct', gap: 3.0, top: 0.0, textOnly: false, printer: 'TSC TE244 (Copy 1)' };
+            return { mode: 'tsc_direct', gap: 3.0, top: 0.0, shiftX: 0.0, textOnly: false, printer: 'TSC TE244 (Copy 1)' };
         }
     }
 
@@ -46,10 +47,12 @@
             try {
                 const gapRaw = parseFloat(document.getElementById('bc-gap')?.value ?? '3.0');
                 const topRaw = parseFloat(document.getElementById('bc-top')?.value ?? '0.0');
+                const xRaw = parseFloat(document.getElementById('bc-shiftx')?.value ?? '0.0');
                 const cfg = {
                     mode: document.getElementById('bc-psize')?.value || 'tsc_direct',
                     gap: Number.isFinite(gapRaw) ? gapRaw : 3.0,
                     top: Number.isFinite(topRaw) ? topRaw : 0.0,
+                    shiftX: Number.isFinite(xRaw) ? xRaw : 0.0,
                     textOnly: !!document.getElementById('bc-textonly')?.checked,
                     printer: (document.getElementById('bc-printer')?.value || s.bridgePrinter || 'TSC TE244 (Copy 1)').trim()
                 };
@@ -363,7 +366,7 @@
                 <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
                     <input type="number" id="bc-pqty" value="${liveFin > 0 ? liveFin : 10}" min="1" style="width:75px;" title="Total Stickers">
                     <select id="bc-psize" onchange="IF.bcSavePrintCfg()" style="flex:1; min-width:200px;">
-                        <option value="tsc_direct" ${cfg.mode === 'tsc_direct' ? 'selected' : ''}>Direct TSC 2-Up (Exact Any Qty · No Popup)</option>
+                        <option value="tsc_direct" ${cfg.mode === 'tsc_direct' ? 'selected' : ''}>Direct TSC 2-Up (Exact Any Qty · Auto-Fit)</option>
                         <option value="a4" ${cfg.mode === 'a4' ? 'selected' : ''}>A4 Sticker Sheet (Normal Printer)</option>
                     </select>
                 </div>
@@ -372,10 +375,13 @@
                 <label>Calibration (mm) :</label>
                 <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
                     <label style="display:inline-flex; align-items:center; gap:5px; font-size:12px;">
-                        Top: <input type="number" id="bc-top" value="${cfg.top}" step="0.5" min="-5" max="10" style="width:58px;" oninput="IF.bcSavePrintCfg()">
+                        Top: <input type="number" id="bc-top" value="${cfg.top}" step="0.5" min="-5" max="10" style="width:54px;" oninput="IF.bcSavePrintCfg()">
                     </label>
                     <label style="display:inline-flex; align-items:center; gap:5px; font-size:12px;">
-                        Gap: <input type="number" id="bc-gap" value="${cfg.gap}" step="0.5" min="0" max="10" style="width:58px;" oninput="IF.bcSavePrintCfg()">
+                        L/R: <input type="number" id="bc-shiftx" value="${cfg.shiftX}" step="0.5" min="-8" max="8" style="width:54px;" oninput="IF.bcSavePrintCfg()" title="Left(-) / Right(+)">
+                    </label>
+                    <label style="display:inline-flex; align-items:center; gap:5px; font-size:12px;">
+                        Gap: <input type="number" id="bc-gap" value="${cfg.gap}" step="0.5" min="0" max="10" style="width:54px;" oninput="IF.bcSavePrintCfg()">
                     </label>
                     <label style="display:inline-flex; align-items:center; gap:6px; font-size:12px; cursor:pointer;">
                         <input type="checkbox" id="bc-textonly" ${cfg.textOnly ? 'checked' : ''} onchange="IF.bcSavePrintCfg(); IF.bcUpdSticker();" style="width:auto;">
@@ -657,76 +663,91 @@
     };
 
     /* ========================================================================
-       4. DIRECT TSPL GENERATOR (203 DPI / 8 DOTS PER MM, 101.6x25mm 2-UP)
+       4. AUTO-FIT DIRECT TSPL GENERATOR (ZERO CLIPPING ON BOTH STICKERS)
     ======================================================================== */
     const tsplClean = (v) => String(v || '').replace(/"/g, "'").replace(/[\r\n]+/g, ' ').trim();
     const code39Clean = (v) => String(v || 'SAREE').toUpperCase().replace(/[^0-9A-Z\-. $/+%]/g, '').trim() || 'SAREE';
 
-    function buildSingleStickerTSPL(centerX, topDots, sp, nm, cd, textOnly) {
+    function buildSingleStickerTSPL(centerX, minX, maxX, topDots, sp, nm, cd, textOnly) {
         const lines = [];
         const safeSp = tsplClean(sp);
         const safeNm = tsplClean(nm);
         const safeCd = code39Clean(cd || nm);
+        const safeWidth = maxX - minX; // e.g. 332 dots (~41.5mm safe printable width inside 48mm sticker)
 
-        const drawCenteredText = (txt, y, maxWidthDots = 368) => {
-            if (!txt) return;
-            let font = '2', charW = 12;
-            if (txt.length * 12 > maxWidthDots) { font = '1'; charW = 8; }
-            const maxChars = Math.floor(maxWidthDots / charW);
+        const clampX = (x, elemW) => {
+            const leftClamped = Math.max(minX, x);
+            return Math.min(maxX - elemW, leftClamped);
+        };
+
+        const drawAutoText = (txt, y, preferredFonts) => {
+            if (!txt) return 0;
+            const fontWidths = { '4': 24, '3': 16, '2': 12, '1': 8 };
+            const fontHeights = { '4': 32, '3': 24, '2': 20, '1': 12 };
+            let chosen = preferredFonts[preferredFonts.length - 1];
+            for (const f of preferredFonts) {
+                if (txt.length * fontWidths[f] <= safeWidth) {
+                    chosen = f;
+                    break;
+                }
+            }
+            const cw = fontWidths[chosen];
+            const maxChars = Math.max(1, Math.floor(safeWidth / cw));
             const clipped = txt.slice(0, maxChars);
-            const x = Math.max(10, Math.round(centerX - (clipped.length * charW) / 2));
-            lines.push(`TEXT ${x},${y},"${font}",0,1,1,"${clipped}"`);
+            const w = clipped.length * cw;
+            const x = clampX(Math.round(centerX - w / 2), w);
+            lines.push(`TEXT ${x},${y},"${chosen}",0,1,1,"${clipped}"`);
+            return fontHeights[chosen];
         };
 
         if (textOnly) {
-            drawCenteredText(safeSp, 48 + topDots, 368);
-            const bigTxt = tsplClean(safeCd || safeNm);
-            let font = '4', charW = 24;
-            if (bigTxt.length * 24 > 368) { font = '3'; charW = 16; }
-            if (bigTxt.length * charW > 368) { font = '2'; charW = 12; }
-            const clipped = bigTxt.slice(0, Math.floor(368 / charW));
-            const bx = Math.max(10, Math.round(centerX - (clipped.length * charW) / 2));
-            lines.push(`TEXT ${bx},${96 + topDots},"${font}",0,1,1,"${clipped}"`);
+            drawAutoText(safeSp, 44 + topDots, ['2', '1']);
+            drawAutoText(tsplClean(safeCd || safeNm), 94 + topDots, ['4', '3', '2', '1']);
             return lines;
         }
 
-        // Line 1: Top Specs
-        drawCenteredText(safeSp, 14 + topDots, 368);
+        // Line 1: Top Specs (auto-fits Font 2 -> Font 1)
+        drawAutoText(safeSp, 14 + topDots, ['2', '1']);
 
-        // Line 2: Bold Design Name
-        let nmFont = '4', nmW = 24;
-        if (safeNm.length * 24 > 368) { nmFont = '3'; nmW = 16; }
-        if (safeNm.length * nmW > 368) { nmFont = '2'; nmW = 12; }
-        const nmClip = safeNm.slice(0, Math.floor(368 / nmW));
-        const nmX = Math.max(10, Math.round(centerX - (nmClip.length * nmW) / 2));
-        lines.push(`TEXT ${nmX},${40 + topDots},"${nmFont}",0,1,1,"${nmClip}"`);
+        // Line 2: Design Name (auto-fits Font 4 -> 3 -> 2 -> 1; vertically centered)
+        const nmH = drawAutoText(safeNm, safeNm.length <= 13 ? (38 + topDots) : (42 + topDots), ['4', '3', '2', '1']);
+        const bcTop = (nmH >= 32 ? 78 : 74) + topDots;
 
-        // Line 3: Code-39 Barcode (auto-fit narrow/wide inside 368 dots)
-        const totalChars = safeCd.length + 2; // + start/stop '*'
-        let narrow = 2, wide = 4;
+        // Line 3: Code-39 Barcode (max 304 dots = 38mm so 5mm+ quiet zone remains on both edges)
+        const maxBcW = Math.min(304, safeWidth - 16);
+        const totalChars = safeCd.length + 2; // + '*' start & stop
+        const ratios = [[2, 4], [1, 3], [1, 2]];
+        let narrow = 1, wide = 3;
         let bcWidth = totalChars * (7 * narrow + 3 * wide);
-        if (bcWidth > 360) {
-            narrow = 1; wide = 3;
-            bcWidth = totalChars * (7 * narrow + 3 * wide);
+        for (const [n, w] of ratios) {
+            const candidateW = totalChars * (7 * n + 3 * w);
+            if (candidateW <= maxBcW) {
+                narrow = n; wide = w; bcWidth = candidateW;
+                break;
+            }
         }
-        if (bcWidth > 360) {
-            narrow = 1; wide = 2;
-            bcWidth = totalChars * (7 * narrow + 3 * wide);
-        }
-        const bcX = Math.max(12, Math.round(centerX - bcWidth / 2));
-        lines.push(`BARCODE ${bcX},${78 + topDots},"39",56,0,0,${narrow},${wide},"${safeCd}"`);
+        const bcX = clampX(Math.round(centerX - bcWidth / 2), bcWidth);
+        lines.push(`BARCODE ${bcX},${bcTop},"39",56,0,0,${narrow},${wide},"${safeCd}"`);
 
-        // Line 4: Human-readable Code below barcode
-        drawCenteredText(safeCd, 142 + topDots, 368);
+        // Line 4: Code Text below barcode (auto-fits Font 2 -> Font 1)
+        drawAutoText(safeCd, bcTop + 64, ['2', '1']);
 
         return lines;
     }
 
-    function buildFullTSPL(sp, nm, cd, count, textOnly, gapMm, topMm) {
+    function buildFullTSPL(sp, nm, cd, count, textOnly, gapMm, topMm, shiftXMm) {
         const safeGap = Math.max(0, Math.min(10, Number(gapMm) || 3.0));
         const topDots = Math.round((Number(topMm) || 0) * 8);
-        const leftCenterX = 204;   // 25.5mm (inside 1.3mm..49.8mm)
-        const rightCenterX = 608;  // 76.0mm (inside 51.8mm..100.3mm)
+        const shiftDots = Math.round((Number(shiftXMm) || 0) * 8);
+
+        // Calibrated safe boundaries for 101.6mm (813 dots) 2-Up roll at 203 DPI
+        const leftCenterX = 190 + shiftDots;
+        const leftMinX = 16 + shiftDots;
+        const leftMaxX = 364 + shiftDots;
+
+        const rightCenterX = 582 + shiftDots;
+        const rightMinX = 410 + shiftDots;
+        const rightMaxX = 754 + shiftDots;
 
         const fullRows = Math.floor(count / 2);
         const hasOdd = (count % 2) === 1;
@@ -743,14 +764,14 @@
 
         if (fullRows > 0) {
             cmds.push('CLS');
-            cmds.push(...buildSingleStickerTSPL(leftCenterX, topDots, sp, nm, cd, textOnly));
-            cmds.push(...buildSingleStickerTSPL(rightCenterX, topDots, sp, nm, cd, textOnly));
+            cmds.push(...buildSingleStickerTSPL(leftCenterX, leftMinX, leftMaxX, topDots, sp, nm, cd, textOnly));
+            cmds.push(...buildSingleStickerTSPL(rightCenterX, rightMinX, rightMaxX, topDots, sp, nm, cd, textOnly));
             cmds.push(`PRINT ${fullRows},1`);
         }
 
         if (hasOdd) {
             cmds.push('CLS');
-            cmds.push(...buildSingleStickerTSPL(leftCenterX, topDots, sp, nm, cd, textOnly));
+            cmds.push(...buildSingleStickerTSPL(leftCenterX, leftMinX, leftMaxX, topDots, sp, nm, cd, textOnly));
             cmds.push('PRINT 1,1');
         }
 
@@ -758,7 +779,7 @@
     }
 
     async function sendDirectTSPL(sp, nm, cd, count, cfg) {
-        const tspl = buildFullTSPL(sp, nm, cd, count, cfg.textOnly, cfg.gap, cfg.top);
+        const tspl = buildFullTSPL(sp, nm, cd, count, cfg.textOnly, cfg.gap, cfg.top, cfg.shiftX);
         try {
             const res = await fetch(`${BRIDGE_URL}/print`, {
                 method: 'POST',
