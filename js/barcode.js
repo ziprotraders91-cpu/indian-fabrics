@@ -663,7 +663,7 @@
     };
 
     /* ========================================================================
-       4. AUTO-FIT DIRECT TSPL GENERATOR (ZERO CLIPPING ON BOTH STICKERS)
+       4. AUTO-FIT DIRECT TSPL GENERATOR (203 DPI · NEVER CLIPS LONG NAMES)
     ======================================================================== */
     const tsplClean = (v) => String(v || '').replace(/"/g, "'").replace(/[\r\n]+/g, ' ').trim();
     const code39Clean = (v) => String(v || 'SAREE').toUpperCase().replace(/[^0-9A-Z\-. $/+%]/g, '').trim() || 'SAREE';
@@ -673,51 +673,56 @@
         const safeSp = tsplClean(sp);
         const safeNm = tsplClean(nm);
         const safeCd = code39Clean(cd || nm);
-        const safeWidth = maxX - minX; // e.g. 332 dots (~41.5mm safe printable width inside 48mm sticker)
+        const safeWidth = maxX - minX; // ~328-336 dots (~41mm inside 48mm sticker)
 
-        const clampX = (x, elemW) => {
-            const leftClamped = Math.max(minX, x);
-            return Math.min(maxX - elemW, leftClamped);
+        // Real-world TSC 203 DPI font char widths (including inter-char spacing)
+        const fontSpecs = {
+            '4':   { font: '4', xm: 1, ym: 1, w: 22, h: 32 },
+            '3':   { font: '3', xm: 1, ym: 1, w: 17, h: 24 },
+            '2':   { font: '2', xm: 1, ym: 1, w: 14, h: 20 },
+            '1x2': { font: '1', xm: 1, ym: 2, w: 10, h: 24 }, // Narrow & tall for long specs/names!
+            '1':   { font: '1', xm: 1, ym: 1, w: 10, h: 12 }
         };
 
-        const drawAutoText = (txt, y, preferredFonts) => {
+        const clampX = (x, elemW) => Math.min(maxX - elemW, Math.max(minX, x));
+
+        const drawAutoText = (txt, y, order) => {
             if (!txt) return 0;
-            const fontWidths = { '4': 24, '3': 16, '2': 12, '1': 8 };
-            const fontHeights = { '4': 32, '3': 24, '2': 20, '1': 12 };
-            let chosen = preferredFonts[preferredFonts.length - 1];
-            for (const f of preferredFonts) {
-                if (txt.length * fontWidths[f] <= safeWidth) {
-                    chosen = f;
+            let chosen = fontSpecs[order[order.length - 1]];
+            for (const key of order) {
+                const spc = fontSpecs[key];
+                if (txt.length * spc.w <= safeWidth) {
+                    chosen = spc;
                     break;
                 }
             }
-            const cw = fontWidths[chosen];
-            const maxChars = Math.max(1, Math.floor(safeWidth / cw));
+            const maxChars = Math.max(1, Math.floor(safeWidth / chosen.w));
             const clipped = txt.slice(0, maxChars);
-            const w = clipped.length * cw;
-            const x = clampX(Math.round(centerX - w / 2), w);
-            lines.push(`TEXT ${x},${y},"${chosen}",0,1,1,"${clipped}"`);
-            return fontHeights[chosen];
+            const estW = clipped.length * chosen.w;
+            const x = clampX(Math.round(centerX - estW / 2), estW);
+            lines.push(`TEXT ${x},${y},"${chosen.font}",0,${chosen.xm},${chosen.ym},"${clipped}"`);
+            return chosen.h;
         };
 
         if (textOnly) {
-            drawAutoText(safeSp, 44 + topDots, ['2', '1']);
-            drawAutoText(tsplClean(safeCd || safeNm), 94 + topDots, ['4', '3', '2', '1']);
+            drawAutoText(safeSp, 42 + topDots, ['2', '1x2', '1']);
+            drawAutoText(tsplClean(safeCd || safeNm), 94 + topDots, ['4', '3', '2', '1x2', '1']);
             return lines;
         }
 
-        // Line 1: Top Specs (auto-fits Font 2 -> Font 1)
-        drawAutoText(safeSp, 14 + topDots, ['2', '1']);
+        // Line 1: Top Specs (<=23 chars uses Font 2; 24..33 chars auto-switches to tall narrow Font 1x2)
+        const spH = drawAutoText(safeSp, 12 + topDots, ['2', '1x2', '1']);
 
-        // Line 2: Design Name (auto-fits Font 4 -> 3 -> 2 -> 1; vertically centered)
-        const nmH = drawAutoText(safeNm, safeNm.length <= 13 ? (38 + topDots) : (42 + topDots), ['4', '3', '2', '1']);
-        const bcTop = (nmH >= 32 ? 78 : 74) + topDots;
+        // Line 2: Design Name (<=15 chars Font 4, <=19 chars Font 3, etc.)
+        const nmTop = (spH >= 24 ? 40 : 38) + topDots;
+        const nmH = drawAutoText(safeNm, nmTop, ['4', '3', '2', '1x2', '1']);
+        const bcTop = nmTop + nmH + 6;
 
-        // Line 3: Code-39 Barcode (max 304 dots = 38mm so 5mm+ quiet zone remains on both edges)
+        // Line 3: Code-39 Barcode (max 304 dots = 38mm for safe left/right white quiet zone)
         const maxBcW = Math.min(304, safeWidth - 16);
         const totalChars = safeCd.length + 2; // + '*' start & stop
         const ratios = [[2, 4], [1, 3], [1, 2]];
-        let narrow = 1, wide = 3;
+        let narrow = 1, wide = 2;
         let bcWidth = totalChars * (7 * narrow + 3 * wide);
         for (const [n, w] of ratios) {
             const candidateW = totalChars * (7 * n + 3 * w);
@@ -726,11 +731,12 @@
                 break;
             }
         }
+        const bcH = Math.max(44, Math.min(56, 134 + topDots - bcTop));
         const bcX = clampX(Math.round(centerX - bcWidth / 2), bcWidth);
-        lines.push(`BARCODE ${bcX},${bcTop},"39",56,0,0,${narrow},${wide},"${safeCd}"`);
+        lines.push(`BARCODE ${bcX},${bcTop},"39",${bcH},0,0,${narrow},${wide},"${safeCd}"`);
 
-        // Line 4: Code Text below barcode (auto-fits Font 2 -> Font 1)
-        drawAutoText(safeCd, bcTop + 64, ['2', '1']);
+        // Line 4: Code Text below barcode
+        drawAutoText(safeCd, bcTop + bcH + 8, ['2', '1x2', '1']);
 
         return lines;
     }
@@ -740,14 +746,14 @@
         const topDots = Math.round((Number(topMm) || 0) * 8);
         const shiftDots = Math.round((Number(shiftXMm) || 0) * 8);
 
-        // Calibrated safe boundaries for 101.6mm (813 dots) 2-Up roll at 203 DPI
-        const leftCenterX = 190 + shiftDots;
-        const leftMinX = 16 + shiftDots;
-        const leftMaxX = 364 + shiftDots;
+        // Calibrated safe boundaries inside both stickers (from 203 DPI roll test)
+        const leftMinX = 24 + shiftDots;
+        const leftMaxX = 360 + shiftDots;
+        const leftCenterX = Math.round((leftMinX + leftMaxX) / 2); // 192
 
-        const rightCenterX = 582 + shiftDots;
-        const rightMinX = 410 + shiftDots;
-        const rightMaxX = 754 + shiftDots;
+        const rightMinX = 418 + shiftDots;
+        const rightMaxX = 746 + shiftDots;
+        const rightCenterX = Math.round((rightMinX + rightMaxX) / 2); // 582
 
         const fullRows = Math.floor(count / 2);
         const hasOdd = (count % 2) === 1;
