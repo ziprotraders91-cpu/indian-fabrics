@@ -250,6 +250,8 @@
             const main = document.getElementById('if-main');
             if (!main) return;
 
+            if (IF.screen === 'login') return;
+
             // 1. GATEWAY NAVIGATION
             if (IF.screen === 'gateway') {
                 const items = IF.GW_ITEMS || [];
