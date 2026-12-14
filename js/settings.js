@@ -9,7 +9,7 @@
     const JW_SEQ_KEY = 'if_jw_challan_seq';
 
     const s = {
-        view: 'menu', // 'menu' | 'company' | 'barcode' | 'data' | 'shortcuts'
+        view: 'menu', // 'menu' | 'company' | 'barcode' | 'data' | 'shortcuts' | 'security'
         menuIdx: 0,
         selFirmId: '',
         selFirmName: '',
@@ -52,7 +52,7 @@
             'if_jobwork_groups', 'if_jobwork_workers', 'if_stock_in',
             'if_saree_history', 'if_dukan_transfer_history', 'if_jw_bills_list',
             'if_jw_payments_list', 'if_designs', 'if_orders', 'if_challans',
-            SETTINGS_KEY, JW_SEQ_KEY
+            'if_auth_cfg', SETTINGS_KEY, JW_SEQ_KEY
         ].map((k) => IFDB.get(k)));
     }
 
@@ -101,11 +101,13 @@
     ======================================================================== */
     function renderMenu() {
         const firms = getArr('if_firms');
+        const curUser = typeof IF.getAuthUsername === 'function' ? IF.getAuthUsername() : 'admin';
         const opts = [
             { k: 'c', view: 'company', label: '🏢 <span class="if-gw-key">C</span>ompany &amp; Default Setup', meta: s.selFirmName || 'Not Set' },
             { k: 'b', view: 'barcode', label: '🏷️ <span class="if-gw-key">B</span>arcode / TSC Print Calibration', meta: s.bcMode },
             { k: 'd', view: 'data', label: '💾 <span class="if-gw-key">D</span>ata, Backup &amp; Session Reset', meta: `${firms.length} Firms` },
-            { k: 'k', view: 'shortcuts', label: '⌨️ <span class="if-gw-key">K</span>eyboard Shortcuts Guide', meta: 'Tally Mode' }
+            { k: 'k', view: 'shortcuts', label: '⌨️ <span class="if-gw-key">K</span>eyboard Shortcuts Guide', meta: 'Tally Mode' },
+            { k: 'l', view: 'security', label: '🔐 <span class="if-gw-key">L</span>ogin &amp; Security', meta: `Admin: ${curUser}` }
         ];
         if (s.menuIdx < 0 || s.menuIdx >= opts.length) s.menuIdx = 0;
 
@@ -120,7 +122,7 @@
             <div style="background:var(--if-cream); border:1px solid var(--if-gold); border-radius:10px; padding:12px 14px; margin-bottom:14px;">
                 <strong style="font-size:15px; color:var(--if-primary);">⚙️ System Settings &amp; Configuration</strong>
                 <div style="font-size:12px; color:var(--if-muted); margin-top:2px;">
-                    [↑ ↓ + Enter] ya [C / B / D / K] shortcut se chunein
+                    [↑ ↓ + Enter] ya [C / B / D / K / L] shortcut se chunein
                 </div>
             </div>
             ${opts.map((o, i) => `
@@ -131,12 +133,13 @@
             `).join('')}
         `;
 
-        IF.renderShell('<h2>⚙️ Settings</h2>', left, '[↑ ↓] Option · [Enter] Kholein · [C / B / D / K] Shortcut · [Esc] Gateway');
+        IF.renderShell('<h2>⚙️ Settings</h2>', left, '[↑ ↓] Option · [Enter] Kholein · [C / B / D / K / L] Shortcut · [Esc] Gateway');
         IF.renderSide('Current Configuration', 'Indian Fabrics', [
             { label: 'Default Firm', meta: s.selFirmName || 'Not Set', active: true },
             { label: 'Default Pack / Fold', meta: `${s.selPack} · ${s.selFold}` },
             { label: 'JW Challan Seq', meta: `JW-${String(s.jwSeq + 1).padStart(3, '0')}` },
-            { label: 'TSC Mode', meta: `${s.bcMode} (Top ${s.bcTop}mm)` }
+            { label: 'TSC Mode', meta: `${s.bcMode} (Top ${s.bcTop}mm)` },
+            { label: 'Admin Account', meta: curUser }
         ], false);
 
         IF.bindFormControls({
@@ -483,11 +486,110 @@
         IF.bindFormControls({ focusOrder: [] });
     }
 
+    /* ========================================================================
+       6. LOGIN & SECURITY
+    ======================================================================== */
+    function renderSecurityView() {
+        const curUser = typeof IF.getAuthUsername === 'function' ? IF.getAuthUsername() : 'admin';
+
+        const left = `
+            <div style="background:var(--if-cream); border:1px solid var(--if-gold); border-radius:10px; padding:10px 14px; margin-bottom:14px;">
+                <strong style="color:var(--if-primary);">🔐 Admin Login &amp; Security</strong>
+                <div style="font-size:12px; color:var(--if-muted);">Admin Username, Password aur Recovery PIN update karein</div>
+            </div>
+
+            <div class="if-row"><label>Admin Username :</label><input id="st-auth-user" value="${IF.esc(curUser)}" autocomplete="off"></div>
+            <div class="if-row"><label>Current Password :</label><input id="st-auth-cur" type="password" placeholder="Verify karne ke liye current password dalein" autocomplete="off"></div>
+            <div class="if-row"><label>New Password :</label><input id="st-auth-new" type="password" placeholder="Naya password (optional)" autocomplete="new-password"></div>
+            <div class="if-row"><label>Confirm Password :</label><input id="st-auth-cfm" type="password" placeholder="Naya password dobara dalein" autocomplete="new-password"></div>
+            <div class="if-row"><label>New Recovery PIN :</label><input id="st-auth-pin" type="password" placeholder="Forgot Password ke liye PIN (optional)" autocomplete="off"></div>
+
+            <div style="display:flex; justify-content:space-between; gap:8px; margin-top:16px; flex-wrap:wrap;">
+                <button type="button" class="if-btn-del" onclick="IF.logout()">🚪 Logout Now</button>
+                <div style="display:flex; gap:8px;">
+                    <button type="button" class="if-btn" onclick="IF.handleEsc()">Cancel [Esc]</button>
+                    <button type="button" class="if-btn-gold" onclick="IF.stAskSaveSecurity()">💾 Save Security [Ctrl+Enter]</button>
+                </div>
+            </div>
+
+            <div class="if-accept" id="if-accept-box">
+                <strong id="if-accept-msg">Update Login Credentials?</strong>
+                <div style="display:flex; gap:8px;">
+                    <button type="button" class="if-btn-gold" id="if-accept-yes">Yes (Y)</button>
+                    <button type="button" class="if-btn" id="if-accept-no">No (N)</button>
+                </div>
+            </div>
+        `;
+
+        IF.stAskSaveSecurity = () => {
+            if (s.isBusy) return;
+            const userVal = (document.getElementById('st-auth-user')?.value || '').trim();
+            const curVal = document.getElementById('st-auth-cur')?.value || '';
+            const newVal = document.getElementById('st-auth-new')?.value || '';
+            const cfmVal = document.getElementById('st-auth-cfm')?.value || '';
+            const pinVal = (document.getElementById('st-auth-pin')?.value || '').trim();
+
+            if (!userVal) {
+                IF.toast('⚠️ Username khali nahi reh sakta');
+                return IF.focusField('st-auth-user');
+            }
+            if (!curVal) {
+                IF.toast('⚠️ Change karne ke liye Current Password dalein');
+                return IF.focusField('st-auth-cur');
+            }
+            if (newVal && newVal.length < 4) {
+                IF.toast('⚠️ Naya password kam se kam 4 characters ka rakhein');
+                return IF.focusField('st-auth-new');
+            }
+            if (newVal !== cfmVal) {
+                IF.toast('⚠️ Dono naye password match nahi ho rahe');
+                return IF.focusField('st-auth-cfm');
+            }
+
+            IF.askAccept(async () => {
+                if (s.isBusy) return;
+                s.isBusy = true;
+                try {
+                    const ok = await IF.verifyAdminPassword(curVal);
+                    if (!ok) {
+                        IF.toast('❌ Current Password galat hai!');
+                        IF.focusField('st-auth-cur');
+                        return;
+                    }
+                    await IF.updateAdminAuth({
+                        username: userVal,
+                        newPassword: newVal || undefined,
+                        recoveryPin: pinVal || undefined
+                    });
+                    IF.toast('✅ Admin Login & Security Update Ho Gayi!');
+                    s.view = 'menu';
+                    render();
+                } finally {
+                    s.isBusy = false;
+                }
+            }, () => IF.focusField('st-auth-cur'), 'Save New Login Credentials?');
+        };
+
+        IF.renderShell('<h2>Settings › Login &amp; Security</h2>', left, '[Enter] Agla Box · [Ctrl+Enter] Save · [Esc] Settings Menu');
+        IF.renderSide('Admin Security', 'Offline Auth', [
+            { label: 'Current Admin', meta: curUser, active: true },
+            { label: 'Session Mode', meta: 'Until Logout' },
+            { label: 'Tip', meta: 'Backup mein credentials bhi save rehte hain' }
+        ], false);
+
+        IF.bindFormControls({
+            focusOrder: ['st-auth-user', 'st-auth-cur', 'st-auth-new', 'st-auth-cfm', 'st-auth-pin'],
+            onFinishForm: () => IF.stAskSaveSecurity()
+        });
+        IF.focusField('st-auth-cur');
+    }
+
     function render() {
         if (s.view === 'menu') renderMenu();
         else if (s.view === 'company') renderCompanyView();
         else if (s.view === 'barcode') renderBarcodeView();
         else if (s.view === 'data') renderDataView();
         else if (s.view === 'shortcuts') renderShortcutsView();
+        else if (s.view === 'security') renderSecurityView();
     }
 })();
