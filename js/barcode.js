@@ -4,7 +4,7 @@
     const IF = window.IF = window.IF || {};
     const DK = () => IF._DK;
 
-    const CFG_KEY = 'if_bc_print_cfg_v1';
+    const CFG_KEY = 'if_bc_print_cfg_v2';
 
     const s = {
         view: 'choice', // 'choice' | 'form' | 'register'
@@ -25,13 +25,13 @@
             const raw = localStorage.getItem(CFG_KEY);
             const parsed = raw ? JSON.parse(raw) : {};
             return {
-                mode: parsed.mode || 'tsc2up',
-                gap: parsed.gap !== undefined && Number.isFinite(Number(parsed.gap)) ? Number(parsed.gap) : 2.0,
+                mode: parsed.mode || 'tsc_user_4x6',
+                gap: parsed.gap !== undefined && Number.isFinite(Number(parsed.gap)) ? Number(parsed.gap) : 3.0,
                 top: parsed.top !== undefined && Number.isFinite(Number(parsed.top)) ? Number(parsed.top) : 0.5,
                 textOnly: !!parsed.textOnly
             };
         } catch {
-            return { mode: 'tsc2up', gap: 2.0, top: 0.5, textOnly: false };
+            return { mode: 'tsc_user_4x6', gap: 3.0, top: 0.5, textOnly: false };
         }
     }
 
@@ -39,11 +39,11 @@
     IF.bcSavePrintCfg = (immediate = false) => {
         const write = () => {
             try {
-                const gapRaw = parseFloat(document.getElementById('bc-gap')?.value ?? '2.0');
+                const gapRaw = parseFloat(document.getElementById('bc-gap')?.value ?? '3.0');
                 const topRaw = parseFloat(document.getElementById('bc-top')?.value ?? '0.5');
                 const cfg = {
-                    mode: document.getElementById('bc-psize')?.value || 'tsc2up',
-                    gap: Number.isFinite(gapRaw) ? gapRaw : 2.0,
+                    mode: document.getElementById('bc-psize')?.value || 'tsc_user_4x6',
+                    gap: Number.isFinite(gapRaw) ? gapRaw : 3.0,
                     top: Number.isFinite(topRaw) ? topRaw : 0.5,
                     textOnly: !!document.getElementById('bc-textonly')?.checked
                 };
@@ -325,9 +325,9 @@
                 <label>Sticker Qty &amp; Size :</label>
                 <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
                     <input type="number" id="bc-pqty" value="${liveFin > 0 ? liveFin : 10}" min="1" style="width:70px;" title="Total Stickers">
-                    <select id="bc-psize" onchange="IF.bcSavePrintCfg()" style="flex:1; min-width:170px;">
-                        <option value="tsc2up" ${cfg.mode === 'tsc2up' ? 'selected' : ''}>TSC 2-Up Roll (104×25mm Exact Row)</option>
-                        <option value="tsc2up_pitch" ${cfg.mode === 'tsc2up_pitch' ? 'selected' : ''}>TSC 2-Up Continuous (104×28mm)</option>
+                    <select id="bc-psize" onchange="IF.bcSavePrintCfg()" style="flex:1; min-width:190px;">
+                        <option value="tsc_user_4x6" ${cfg.mode === 'tsc_user_4x6' ? 'selected' : ''}>TSC USER (101.6×152.4mm · 5 Rows=10)</option>
+                        <option value="tsc2up" ${cfg.mode === 'tsc2up' ? 'selected' : ''}>TSC 2-Up Roll (25mm Row)</option>
                         <option value="tsc1up" ${cfg.mode === 'tsc1up' ? 'selected' : ''}>TSC 1-Up Roll (50×25mm)</option>
                         <option value="a4" ${cfg.mode === 'a4' ? 'selected' : ''}>A4 Sticker Sheet</option>
                     </select>
@@ -340,13 +340,16 @@
                         Top: <input type="number" id="bc-top" value="${cfg.top}" step="0.5" min="-5" max="10" style="width:58px;" oninput="IF.bcSavePrintCfg()">
                     </label>
                     <label style="display:inline-flex; align-items:center; gap:5px; font-size:12px;">
-                        Center Gap: <input type="number" id="bc-gap" value="${cfg.gap}" step="0.2" min="0" max="10" style="width:58px;" oninput="IF.bcSavePrintCfg()">
+                        Gap: <input type="number" id="bc-gap" value="${cfg.gap}" step="0.2" min="0" max="10" style="width:58px;" oninput="IF.bcSavePrintCfg()">
                     </label>
                     <label style="display:inline-flex; align-items:center; gap:6px; font-size:12px; cursor:pointer;">
                         <input type="checkbox" id="bc-textonly" ${cfg.textOnly ? 'checked' : ''} onchange="IF.bcSavePrintCfg(); IF.bcUpdSticker();" style="width:auto;">
                         Bina Barcode (2-Line)
                     </label>
                 </div>
+            </div>
+            <div style="font-size:11px; color:var(--if-muted); margin:-2px 0 8px 165px;">
+                Chrome Print popup me sirf <b>Margins: None</b> aur <b>Headers and footers: OFF</b> rakhein (10 stickers = 1 full sheet).
             </div>
 
             <div style="display:flex; gap:16px; align-items:center; flex-wrap:wrap; background:var(--if-cream); border:1px solid var(--if-gold); padding:14px; border-radius:10px; margin:12px 0;">
@@ -613,9 +616,9 @@
     };
 
     /* ========================================================================
-       4. TSC 2-UP / 1-UP / A4 STICKER PRINT ENGINE (FIXED @PAGE SIZE)
+       4. TSC PRINT ENGINE (MATCHED TO USER 101.6×152.4mm + 3.0mm GAP)
     ======================================================================== */
-    function printStickerJob(sp, nm, cd, count, mode, textOnly = false, gapMm = 2.0, topMm = 0.5) {
+    function printStickerJob(sp, nm, cd, count, mode, textOnly = false, gapMm = 3.0, topMm = 0.5) {
         try {
             const svg = DK().barcodeSVG(cd, 22);
 
@@ -635,41 +638,54 @@
             let pageCSS = '';
             const safeTop = Math.max(-5, Math.min(10, Number(topMm) || 0));
             const safeGap = Math.max(0, Math.min(10, Number(gapMm) || 0));
-            const rowWidth = (100 + safeGap).toFixed(1);
 
-            if (mode === 'tsc2up') {
+            if (mode === 'tsc_user_4x6') {
+                // Exact match to TSC TE244 USER (101.6mm x 152.4mm Portrait, Left/Right 1.3mm, Gap 3.0mm)
+                // 5 rows (10 stickers) per 152.4mm sheet; CSS size matches driver Portrait 100% (no 90deg rotation!)
                 pageCSS = `
-                    @page { size: ${rowWidth}mm 25mm; margin: 0; }
-                    html, body { margin: 0 !important; padding: 0 !important; width: ${rowWidth}mm; background: #fff; }
+                    @page { size: 101.6mm 152.4mm; margin: 0; }
+                    html, body { margin: 0 !important; padding: 0 !important; width: 101.6mm; background: #fff; }
+                    .sheet {
+                        width: 101.6mm;
+                        height: 151mm;
+                        padding: ${safeTop}mm 1.3mm 0 1.3mm;
+                        box-sizing: border-box;
+                        overflow: hidden;
+                        page-break-after: always;
+                        break-after: page;
+                    }
+                    .sheet:last-child { page-break-after: auto; break-after: auto; }
                     .row2 {
-                        width: ${rowWidth}mm;
-                        height: 24.4mm;
-                        padding-top: ${safeTop}mm;
+                        width: 99mm;
+                        height: 25mm;
+                        margin: 0 auto ${safeGap}mm auto;
                         box-sizing: border-box;
                         display: flex;
                         justify-content: space-between;
                         align-items: center;
-                        gap: ${safeGap}mm;
+                        gap: 2mm;
                         overflow: hidden;
-                        page-break-inside: avoid;
-                        break-inside: avoid;
-                        page-break-after: always;
-                        break-after: page;
                     }
-                    .row2:last-child { page-break-after: auto; break-after: auto; }
-                    .lbl { width: 50mm; height: 23.5mm; padding: 0.4mm 1.5mm; box-sizing: border-box; text-align: center; display: flex; flex-direction: column; justify-content: center; align-items: center; overflow: hidden; }`;
-                for (let i = 0; i < count; i += 2) {
-                    bodyHTML += `<div class="row2">${cellHTML}${i + 1 < count ? cellHTML : '<div class="lbl"></div>'}</div>`;
+                    .row2:last-child { margin-bottom: 0; }
+                    .lbl { width: 48.5mm; height: 24mm; padding: 0.4mm 1.2mm; box-sizing: border-box; text-align: center; display: flex; flex-direction: column; justify-content: center; align-items: center; overflow: hidden; }`;
+
+                for (let p = 0; p < count; p += 10) {
+                    let sheetRows = '';
+                    for (let r = 0; r < 5 && (p + r * 2) < count; r++) {
+                        const i = p + r * 2;
+                        sheetRows += `<div class="row2">${cellHTML}${i + 1 < count ? cellHTML : '<div class="lbl"></div>'}</div>`;
+                    }
+                    bodyHTML += `<div class="sheet">${sheetRows}</div>`;
                 }
-            } else if (mode === 'tsc2up_pitch') {
-                const pitchH = (25 + safeGap).toFixed(1);
+            } else if (mode === 'tsc2up') {
                 pageCSS = `
-                    @page { size: 102mm ${pitchH}mm; margin: 0; }
-                    html, body { margin: 0 !important; padding: 0 !important; width: 102mm; background: #fff; }
+                    @page { margin: 0; }
+                    html, body { margin: 0 !important; padding: 0 !important; width: 101.6mm; background: #fff; }
                     .row2 {
-                        width: 102mm;
-                        height: 24.6mm;
+                        width: 99mm;
+                        height: 24.4mm;
                         padding-top: ${safeTop}mm;
+                        margin: 0 auto;
                         box-sizing: border-box;
                         display: flex;
                         justify-content: space-between;
@@ -682,13 +698,13 @@
                         break-after: page;
                     }
                     .row2:last-child { page-break-after: auto; break-after: auto; }
-                    .lbl { width: 50mm; height: 23.5mm; padding: 0.4mm 1.5mm; box-sizing: border-box; text-align: center; display: flex; flex-direction: column; justify-content: center; align-items: center; overflow: hidden; }`;
+                    .lbl { width: 48.5mm; height: 23.5mm; padding: 0.4mm 1.2mm; box-sizing: border-box; text-align: center; display: flex; flex-direction: column; justify-content: center; align-items: center; overflow: hidden; }`;
                 for (let i = 0; i < count; i += 2) {
                     bodyHTML += `<div class="row2">${cellHTML}${i + 1 < count ? cellHTML : '<div class="lbl"></div>'}</div>`;
                 }
             } else if (mode === 'tsc1up') {
                 pageCSS = `
-                    @page { size: 50mm 25mm; margin: 0; }
+                    @page { margin: 0; }
                     html, body { margin: 0 !important; padding: 0 !important; width: 50mm; background: #fff; }
                     .lbl {
                         width: 50mm;
@@ -725,14 +741,14 @@
 <style>
     * { font-family: Arial, Helvetica, sans-serif; color: #000 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     ${pageCSS}
-    .sp { font-size: 7.6pt; font-weight: 800; line-height: 1.08; white-space: nowrap; max-width: 47mm; overflow: hidden; text-overflow: ellipsis; letter-spacing: -0.2px; }
-    .nm { font-size: 10.8pt; font-weight: 900; line-height: 1.08; margin: 0.4mm 0; max-width: 47mm; white-space: nowrap; overflow: hidden; }
-    .bc { width: 39mm; height: 6.4mm; display: flex; align-items: center; justify-content: center; }
+    .sp { font-size: 7.4pt; font-weight: 800; line-height: 1.08; white-space: nowrap; max-width: 46mm; overflow: hidden; text-overflow: ellipsis; letter-spacing: -0.2px; }
+    .nm { font-size: 10.6pt; font-weight: 900; line-height: 1.08; margin: 0.4mm 0; max-width: 46mm; white-space: nowrap; overflow: hidden; }
+    .bc { width: 38mm; height: 6.4mm; display: flex; align-items: center; justify-content: center; }
     .bc svg { width: 100%; height: 100%; shape-rendering: crispEdges; }
-    .cd { font-size: 8.4pt; font-weight: 800; line-height: 1.08; margin-top: 0.4mm; letter-spacing: 0.3px; }
+    .cd { font-size: 8.2pt; font-weight: 800; line-height: 1.08; margin-top: 0.4mm; letter-spacing: 0.3px; }
     .lbl-2line { justify-content: center; gap: 2mm; }
-    .sp-2line { font-size: 8.4pt; font-weight: 800; letter-spacing: -0.25px; max-width: 47.5mm; }
-    .cd-2line { font-size: 11pt; font-weight: 900; letter-spacing: 0.7px; margin-top: 0; }
+    .sp-2line { font-size: 8.2pt; font-weight: 800; letter-spacing: -0.25px; max-width: 46.5mm; }
+    .cd-2line { font-size: 10.8pt; font-weight: 900; letter-spacing: 0.7px; margin-top: 0; }
 </style></head><body>${bodyHTML}<script>window.onload=function(){window.focus();window.print();setTimeout(()=>window.close(),600);};<\/script></body></html>`);
             w.document.close();
         } catch (err) {
