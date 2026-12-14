@@ -1,0 +1,1005 @@
+(() => {
+    'use strict';
+
+    const IF = window.IF = window.IF || {};
+    const DK = () => IF._DK;
+
+    const s = {
+        view: 'choice', // 'choice' | 'form' | 'register'
+        choiceIdx: 0,
+        fromRegister: false,
+        externalBack: null,
+        editOrderId: '',
+        selPartyId: '',
+        selFirmId: '',
+        batch: [],
+        isSaving: false,
+        lastSaveTime: 0,
+        isDeleting: false,
+        regSearch: '',
+        regPage: 1,
+        regNav: 0,
+        repStatus: 'Pending',
+        repStep: 'parties',
+        repPartyId: '',
+        repSearch: '',
+        repOrdSearch: '',
+        repPage: 1,
+        repNav: 0
+    };
+
+    function ensureOrderStyles() {
+        if (document.getElementById('if-ord-styles')) return;
+        const st = document.createElement('style');
+        st.id = 'if-ord-styles';
+        st.textContent = `
+            .if-ord-book { border: 2px solid var(--if-primary); border-radius: 10px; background: #fff; overflow: hidden; }
+            .if-ord-hdr { background: var(--if-cream); border-bottom: 2px solid var(--if-primary); padding: 10px 14px; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+            .if-ord-grid { display: grid; grid-template-columns: 1fr 235px; }
+            .if-ord-main { border-right: 1.5px solid var(--if-primary); display: flex; flex-direction: column; min-width: 0; }
+            .if-ord-ms { padding: 7px 10px; border-bottom: 1.5px solid var(--if-primary); display: flex; align-items: center; gap: 8px; background: #fffdfb; }
+            .if-ord-ms input { flex: 1; border: none; border-bottom: 1.5px dashed var(--if-primary); border-radius: 0; font-size: 13.5px; font-weight: 800; background: transparent; padding: 4px; }
+            .if-ord-tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
+            .if-ord-tbl th { background: var(--if-cream); color: var(--if-primary); border-bottom: 1.5px solid var(--if-primary); border-right: 1px solid rgba(176,138,93,0.4); padding: 6px; font-weight: 800; text-align: left; }
+            .if-ord-tbl td { border-bottom: 1px solid var(--if-border); border-right: 1px solid var(--if-border); padding: 5px 6px; }
+            .if-ord-side { background: #fffdfb; display: flex; flex-direction: column; }
+            .if-ord-box { border-bottom: 1px solid rgba(176,138,93,0.45); padding: 6px 8px; }
+            .if-ord-box label { display: block; font-size: 10.5px; font-weight: 800; color: var(--if-primary); margin-bottom: 2px; }
+            .if-ord-box input { width: 100%; padding: 5px 7px; font-size: 12px; border-radius: 5px; }
+            .if-ord-2 { display: grid; grid-template-columns: 1fr 1fr; border-bottom: 1px solid rgba(176,138,93,0.45); }
+            .if-ord-2 > div { padding: 6px 8px; }
+            .if-ord-2 > div:first-child { border-right: 1px solid rgba(176,138,93,0.45); }
+            .if-ord-2 label { display: block; font-size: 10.5px; font-weight: 800; color: var(--if-primary); margin-bottom: 2px; }
+            .if-ord-2 input { width: 100%; padding: 5px 6px; font-size: 12px; border-radius: 5px; }
+            @media (max-width: 820px) { .if-ord-grid { grid-template-columns: 1fr; } .if-ord-main { border-right: none; border-bottom: 1.5px solid var(--if-primary); } }
+        `;
+        document.head.appendChild(st);
+    }
+
+    function getNextOrderNo() {
+        const orders = DK().getSync(DK().KEYS.ORDERS);
+        if (!orders.length) return '1';
+        const last = orders[orders.length - 1];
+        const m = String(last?.no || '').match(/^(.*?)(\d+)$/);
+        return m ? `${m[1]}${parseInt(m[2], 10) + 1}` : '';
+    }
+
+    function bindEsc() {
+        IF.onEsc = () => {
+            if (s.view === 'form') {
+                if (typeof s.externalBack === 'function') {
+                    const cb = s.externalBack;
+                    s.externalBack = null;
+                    s.editOrderId = '';
+                    cb();
+                    return;
+                }
+                s.view = s.fromRegister ? 'register' : 'choice';
+                s.editOrderId = '';
+                s.fromRegister = false;
+                render();
+            } else if (s.view === 'register') {
+                s.view = 'choice';
+                render();
+            } else {
+                IF.openGateway();
+            }
+        };
+    }
+
+    IF.openOrderForm = async (ordId = '', opts = {}) => {
+        ensureOrderStyles();
+        try {
+            await DK().preloadDukan();
+        } catch (err) {
+            console.error('[order:openOrderForm]', err);
+            IF.toast(`⚠️ Data load error: ${err?.message || 'Error'}`);
+        }
+        IF.screen = 'dk-order';
+        IF.onCustomFieldEnter = null;
+        s.externalBack = typeof opts.onBack === 'function' ? opts.onBack : null;
+        bindEsc();
+
+        if (ordId) {
+            const ord = DK().getSync(DK().KEYS.ORDERS).find((o) => o.id === ordId);
+            if (ord) {
+                s.view = 'form';
+                s.fromRegister = Boolean(opts.fromReg);
+                s.editOrderId = ord.id;
+                s.selFirmId = ord.firmId || '';
+                s.selPartyId = ord.partyId || '';
+                s.batch = (ord.items || []).map((x) => ({ ...x }));
+                render('of-cur-name', ord);
+                return;
+            }
+        }
+
+        s.view = 'choice';
+        s.choiceIdx = 0;
+        s.fromRegister = false;
+        s.editOrderId = '';
+        s.selFirmId = '';
+        s.selPartyId = '';
+        s.batch = [];
+        s.regSearch = '';
+        s.regPage = 1;
+        s.regNav = 0;
+        render();
+    };
+
+    IF.openOrderEdit = (ordId, onBack = null) => IF.openOrderForm(ordId, { onBack });
+    IF.ofEditFromReg = (ordId) => IF.openOrderForm(ordId, { fromReg: true });
+
+    IF.ofOpenChoice = (idx) => {
+        s.choiceIdx = idx;
+        s.fromRegister = false;
+        s.externalBack = null;
+        s.editOrderId = '';
+        if (idx === 0) {
+            s.view = 'form';
+            s.selFirmId = '';
+            s.selPartyId = '';
+            s.batch = [];
+            render('of-firm', null);
+        } else {
+            s.view = 'register';
+            s.regPage = 1;
+            s.regNav = 0;
+            render();
+        }
+    };
+
+    IF.ofBackToChoice = () => {
+        s.view = 'choice';
+        s.editOrderId = '';
+        s.fromRegister = false;
+        s.externalBack = null;
+        render();
+    };
+
+    window.dkOfRegPage = (p) => { s.regPage = p; s.regNav = 0; render(); };
+
+    /* ========================================================================
+       1. CHOICE MENU
+    ======================================================================== */
+    function renderChoiceScreen() {
+        const orders = DK().getSync(DK().KEYS.ORDERS);
+        const pendCnt = orders.filter((o) => o.status !== 'Complete').length;
+        const compCnt = orders.filter((o) => o.status === 'Complete').length;
+
+        const left = `
+            <div style="background:var(--if-cream); border:1px solid var(--if-gold); border-radius:10px; padding:12px 14px; margin-bottom:14px;">
+                <strong style="font-size:15px; color:var(--if-primary);">📝 Order Form Menu</strong>
+                <div style="font-size:12px; color:var(--if-muted); margin-top:2px;">
+                    Bina stock restriction ke naya Order lein ya Saved Order Register dekhein
+                </div>
+            </div>
+            <button type="button" class="if-choice-btn ${s.choiceIdx === 0 ? 'active' : ''}" onclick="IF.ofOpenChoice(0)">
+                <span>📝 <span class="if-gw-key">O</span>rder Form (New Batch Entry)</span>
+                <span class="if-cnt-pill">${pendCnt} Pend</span>
+            </button>
+            <button type="button" class="if-choice-btn ${s.choiceIdx === 1 ? 'active' : ''}" onclick="IF.ofOpenChoice(1)">
+                <span>📋 Order <span class="if-gw-key">R</span>egister (All Saved Orders)</span>
+                <span class="if-cnt-pill">${orders.length}</span>
+            </button>
+        `;
+
+        IF.renderShell('<h2>Order Form</h2>', left, '[↑ ↓] Option · [Enter] Kholein · [O / R] Shortcut · [Esc] Gateway');
+        IF.renderSide('Orders Summary', `${orders.length} Saved`, [
+            { label: 'Order Form', meta: 'Naya Order + A4 Print', active: s.choiceIdx === 0 },
+            { label: 'Order Register', meta: `${orders.length} Saved`, active: s.choiceIdx === 1 },
+            { label: 'Pending Orders', meta: `${pendCnt} Baki` },
+            { label: 'Complete Orders', meta: `${compCnt} Done` }
+        ], false);
+
+        IF.bindFormControls({
+            listNav: {
+                selector: '#if-left .if-choice-btn',
+                getIdx: () => s.choiceIdx,
+                setIdx: (i) => { s.choiceIdx = i; },
+                onEnter: (i) => IF.ofOpenChoice(i),
+                onKey: (k) => {
+                    if (k === 'o') { IF.ofOpenChoice(0); return true; }
+                    if (k === 'r') { IF.ofOpenChoice(1); return true; }
+                    return false;
+                }
+            }
+        });
+        setTimeout(() => document.querySelectorAll('#if-left .if-choice-btn')[s.choiceIdx]?.focus(), 20);
+    }
+
+    /* ========================================================================
+       2. ORDER REGISTER
+    ======================================================================== */
+    function renderRegisterScreen() {
+        const orders = DK().getSync(DK().KEYS.ORDERS).slice().reverse();
+
+        const getFiltered = () => {
+            const q = s.regSearch.trim().toLowerCase();
+            if (!q) return orders;
+            return orders.filter((o) => {
+                const prog = DK().getOrderProgress(o);
+                return `${prog.searchText} ${o.status || ''} ${o.firmName || ''}`.toLowerCase().includes(q);
+            });
+        };
+
+        const showRegSide = (ord) => {
+            if (!ord) return IF.renderSide('Order Register', '0', [], false);
+            const prog = DK().getOrderProgress(ord);
+            IF.renderSide(`Order #${ord.no}`, `${IF.fmtDate(ord.date)} · ${ord.status || 'Pending'}`, [
+                { label: `Party: ${ord.partyName}`, meta: `Marka: ${ord.marka || '-'}`, active: true },
+                ...prog.items.map((x) => ({ label: x.name, meta: `Gaya ${x.sent}/${x.ordered} · Baki ${x.baki}` })),
+                ...prog.challans.map((c) => ({
+                    label: `🚚 Ch #${c.no} (${IF.fmtDate(c.date)})`,
+                    meta: (c.items || []).map((ci) => `${ci.name}:${ci.qty}`).join(', ')
+                }))
+            ], false);
+        };
+
+        const drawRows = () => {
+            const flt = getFiltered();
+            let pg = IF.paginate(flt, s.regPage, 25);
+            if (pg.pages && s.regPage > pg.pages) { s.regPage = pg.pages; pg = IF.paginate(flt, s.regPage, 25); }
+            if (s.regNav >= pg.rows.length) s.regNav = Math.max(0, pg.rows.length - 1);
+
+            const tb = document.getElementById('of-reg-tb');
+            if (tb) {
+                tb.innerHTML = pg.rows.length ? pg.rows.map((o, i) => {
+                    const prog = DK().getOrderProgress(o);
+                    const isDone = o.status === 'Complete';
+                    const badge = isDone
+                        ? `<span style="background:#dcfce7;color:#15803d;padding:1px 7px;border-radius:999px;font-size:10px;font-weight:800;">Complete</span>`
+                        : `<span style="background:#fef2f2;color:#b91c1c;padding:1px 7px;border-radius:999px;font-size:10px;font-weight:800;">Pending</span>`;
+                    const itemsHTML = prog.items.map((x) =>
+                        `<div><strong>${IF.esc(x.name)}</strong>: Ord <b>${x.ordered}</b> | <span style="color:#15803d;">Gaya ${x.sent}</span> | <span style="color:#b91c1c;">Baki ${x.baki}</span></div>`
+                    ).join('');
+                    const chHTML = prog.challans.map((c) =>
+                        `<div style="font-size:11px;color:var(--if-muted);margin-top:2px;">🚚 Ch #${IF.esc(c.no)} (${IF.fmtDate(c.date)})</div>`
+                    ).join('');
+                    const escId = IF.esc(o.id);
+                    const canChallan = !isDone && typeof IF.loadOrderInChallan === 'function';
+
+                    return `
+                        <tr class="if-nav-row ${i === s.regNav ? 'active' : ''}" onclick="IF.ofEditFromReg('${escId}')">
+                            <td><strong>#${IF.esc(o.no)}</strong><br><small>${IF.fmtDate(o.date)}</small><br>${badge}</td>
+                            <td><strong>${IF.esc(o.partyName)}</strong><br><small>Marka: ${IF.esc(o.marka || '-')} · ${IF.esc(o.agent || '-')}</small></td>
+                            <td>${itemsHTML}${chHTML}</td>
+                            <td style="white-space:nowrap; text-align:right;">
+                                <button type="button" class="if-btn" style="padding:3px 7px;font-size:11px;" onclick="event.stopPropagation(); IF.ofEditFromReg('${escId}')">✏️ Edit</button>
+                                <button type="button" class="if-btn" style="padding:3px 7px;font-size:11px;" onclick="event.stopPropagation(); IF.ofPrintSaved('${escId}')">🖨️ A4</button>
+                                <button type="button" class="if-btn-del" style="padding:3px 7px;font-size:11px;" onclick="event.stopPropagation(); IF.ofDeleteOrder('${escId}')">🗑️ Del</button>
+                                ${canChallan ? `<button type="button" class="if-btn-gold" style="padding:3px 8px;font-size:11px;" onclick="event.stopPropagation(); IF.loadOrderInChallan('${IF.esc(o.partyId)}','${escId}')">Challan →</button>` : ''}
+                            </td>
+                        </tr>
+                    `;
+                }).join('') : `<tr><td colspan="4" style="text-align:center; padding:18px; color:var(--if-muted);">Koi saved order nahi mila</td></tr>`;
+            }
+            const pgBox = document.getElementById('of-reg-pg');
+            if (pgBox) pgBox.innerHTML = IF.pagerHTML(pg, 'dkOfRegPage');
+            showRegSide(pg.rows[s.regNav]);
+        };
+
+        const headL = `
+            <h2>Order Register (${orders.length})</h2>
+            <button type="button" class="if-tab" onclick="IF.ofOpenChoice(0)">+ New Order Form</button>
+            <button type="button" class="if-btn" onclick="IF.ofBackToChoice()">← Menu</button>
+        `;
+
+        const left = `
+            <div class="if-row">
+                <label>🔍 Universal Search :</label>
+                <input id="of-reg-q" value="${IF.esc(s.regSearch)}" placeholder="Order #, Party, Marka, Design, Agent, Date, Challan #..." autocomplete="off">
+            </div>
+            <div class="table-responsive">
+                <table class="if-tbl">
+                    <thead>
+                        <tr><th>Order # / Status</th><th>Party / Marka</th><th>Items Hisab</th><th style="text-align:right;">Action</th></tr>
+                    </thead>
+                    <tbody id="of-reg-tb"></tbody>
+                </table>
+            </div>
+            <div id="of-reg-pg"></div>
+            <div class="if-accept" id="if-accept-box"><strong id="if-accept-msg">Delete Order?</strong><div style="display:flex;gap:8px;"><button type="button" class="if-btn-gold" id="if-accept-yes">Yes (Y)</button><button type="button" class="if-btn" id="if-accept-no">No (N)</button></div></div>
+        `;
+
+        IF.renderShell(headL, left, '[↑ ↓] Row Chunein · [Enter] Edit Kholein · [/] Search · [Esc] Menu');
+        drawRows();
+
+        const qEl = document.getElementById('of-reg-q');
+        if (qEl) {
+            qEl.addEventListener('input', () => { s.regSearch = qEl.value; s.regPage = 1; s.regNav = 0; drawRows(); });
+            qEl.focus();
+        }
+
+        IF.bindFormControls({
+            listNav: {
+                selector: '#of-reg-tb .if-nav-row',
+                searchId: 'of-reg-q',
+                getIdx: () => s.regNav,
+                setIdx: (i) => { s.regNav = i; },
+                onHighlight: (i) => showRegSide(IF.paginate(getFiltered(), s.regPage, 25).rows[i]),
+                onEnter: (i) => { const row = IF.paginate(getFiltered(), s.regPage, 25).rows[i]; if (row) IF.ofEditFromReg(row.id); }
+            }
+        });
+    }
+
+    /* ========================================================================
+       3. ORDER FORM (NO STOCK CHECK, BATCH ENTRY)
+    ======================================================================== */
+    function applyFirmToHeader(f) {
+        const nameEl = document.getElementById('of-firm');
+        const infoEl = document.getElementById('of-firm-info');
+        const phEl = document.getElementById('of-firm-ph');
+        const forEl = document.getElementById('of-firm-for');
+        if (nameEl) nameEl.value = f?.name || '';
+        if (infoEl) infoEl.textContent = f ? `GSTIN: ${f.gst || '-'} · ${[f.address, f.city].filter(Boolean).join(', ')}` : 'Side List se Apni Firm chunein';
+        if (phEl) phEl.textContent = f?.mob ? `Mob: ${f.mob}` : '';
+        if (forEl) forEl.textContent = `For: ${f?.name || '-'}`;
+    }
+
+    function renderBatchTable() {
+        const tb = document.getElementById('of-items-tb');
+        const totEl = document.getElementById('of-batch-tot');
+        if (!tb) return;
+        const totPcs = s.batch.reduce((a, b) => a + IF.num(b.qty), 0);
+        if (totEl) totEl.textContent = `Total: ${s.batch.length} Designs · ${totPcs} Pcs`;
+
+        tb.innerHTML = s.batch.length ? s.batch.map((r, i) => `
+            <tr>
+                <td style="text-align:center;">${i + 1}</td>
+                <td><strong>${IF.esc(r.name)}</strong></td>
+                <td><strong>${r.qty}</strong></td>
+                <td>${r.rate}</td>
+                <td>${IF.esc(r.fold)}</td>
+                <td>${IF.esc(r.cancel)}</td>
+                <td style="text-align:center;"><button type="button" class="if-btn-del" style="padding:2px 6px;" onclick="IF.ofDelRow(${i})">✕</button></td>
+            </tr>
+        `).join('') : `<tr><td colspan="7" style="text-align:center; padding:12px; color:var(--if-muted);">Item likhein/chunein → Qnty → Rate → Fold → Cancel (Enter se add hoga)</td></tr>`;
+    }
+
+    IF.ofAddBatchItem = () => {
+        const nmEl = document.getElementById('of-cur-name');
+        const qtEl = document.getElementById('of-cur-qty');
+        const rtEl = document.getElementById('of-cur-rate');
+        const flEl = document.getElementById('of-cur-fold');
+        const cnEl = document.getElementById('of-cur-cancel');
+
+        const name = DK().norm(nmEl?.value || '');
+        const qty = Math.round(IF.num(qtEl?.value));
+        if (!name) { IF.toast('⚠️ Item / Design naam bharein!'); return IF.focusField('of-cur-name'); }
+        if (qty <= 0) { IF.toast('⚠️ Qnty (Pcs > 0) bharein!'); return IF.focusField('of-cur-qty'); }
+
+        const foldVal = (flEl?.value || 'Box Fold').trim();
+        const cancelVal = (cnEl?.value || '-').trim();
+        const existing = s.batch.findIndex((b) => b.name === name && b.fold === foldVal && b.cancel === cancelVal);
+        if (existing >= 0) {
+            s.batch[existing].qty = IF.num(s.batch[existing].qty) + qty;
+            if (IF.num(rtEl?.value) > 0) s.batch[existing].rate = IF.num(rtEl?.value);
+        } else {
+            s.batch.push({ name, qty, rate: Math.max(0, IF.num(rtEl?.value)), fold: foldVal, cancel: cancelVal });
+        }
+
+        nmEl.value = '';
+        qtEl.value = '';
+        rtEl.value = '';
+        flEl.value = document.getElementById('of-fold')?.value || 'Box Fold';
+        cnEl.value = '-';
+
+        renderBatchTable();
+        IF.toast(`✅ Added: ${name} (${qty} Pc) — Agla item daalein ya [Ctrl+Enter]`);
+        IF.focusField('of-cur-name');
+    };
+
+    IF.ofDelRow = (i) => { s.batch.splice(i, 1); renderBatchTable(); IF.focusField('of-cur-name'); };
+
+    function renderForm(focusId = 'of-firm', ord = null) {
+        const firms = DK().getSync(DK().KEYS.FIRMS);
+        const parties = DK().getSync(DK().KEYS.PARTIES);
+        const orders = DK().getSync(DK().KEYS.ORDERS);
+        const designOpts = DK().getSellableDesignOptions();
+        const fObj = s.selFirmId ? (firms.find((x) => x.id === s.selFirmId) || {}) : {};
+        const nextNo = ord ? ord.no : getNextOrderNo();
+
+        const headL = `
+            <h2>Order Form (${ord ? `Edit #${IF.esc(ord.no)}` : 'Batch Mode'})</h2>
+            <button type="button" class="if-tab" onclick="IF.ofOpenChoice(1)">📋 Order Register (${orders.length})</button>
+            <button type="button" class="if-btn" onclick="IF.ofBackToChoice()">← Menu</button>
+        `;
+
+        const left = `
+            <div class="if-ord-book">
+                <div class="if-ord-hdr">
+                    <div>
+                        <input id="of-firm" value="${IF.esc(ord ? (ord.firmName || fObj.name || '') : '')}" placeholder="Apni Firm chunein (Side List)..." style="border:none;border-bottom:1.5px dashed var(--if-primary);border-radius:0;font-size:16px;font-weight:800;color:var(--if-primary);background:transparent;width:270px;" autocomplete="off">
+                        <div id="of-firm-info" style="font-size:10.5px;color:var(--if-muted);font-weight:700;margin-top:2px;">${ord && fObj.name ? IF.esc(`GSTIN: ${fObj.gst || '-'} · ${fObj.address || ''}`) : 'Side List se Apni Firm chunein'}</div>
+                    </div>
+                    <div style="text-align:right;">
+                        <strong style="font-size:14.5px;color:var(--if-primary);letter-spacing:0.6px;">ORDER FORM ${ord ? '(EDIT)' : ''}</strong>
+                        <div id="of-firm-ph" style="font-size:10.5px;color:var(--if-muted);font-weight:700;">${ord && fObj.mob ? 'Mob: ' + IF.esc(fObj.mob) : ''}</div>
+                    </div>
+                </div>
+
+                <div class="if-ord-grid">
+                    <div class="if-ord-main">
+                        <div class="if-ord-ms">
+                            <strong style="color:var(--if-primary);font-size:13px;">M/s.</strong>
+                            <input id="of-party" value="${IF.esc(ord?.partyName || '')}" placeholder="Party naam likhein ya Side List se chunein..." autocomplete="off">
+                        </div>
+                        <div style="padding:5px 10px;border-bottom:1.5px solid var(--if-primary);display:grid;grid-template-columns:1.5fr 0.8fr;gap:8px;background:#fffdfb;">
+                            <div style="display:flex;align-items:center;gap:5px;font-size:11.5px;">
+                                <strong style="color:var(--if-primary);">Add:</strong>
+                                <input id="of-party-addr" value="${IF.esc(ord?.partyAddress || '')}" placeholder="Party Address &amp; City" style="flex:1;border:none;border-bottom:1px dashed var(--if-gold);border-radius:0;font-size:11.5px;background:transparent;padding:3px;">
+                            </div>
+                            <div style="display:flex;align-items:center;gap:5px;font-size:11.5px;">
+                                <strong style="color:var(--if-primary);">Mob:</strong>
+                                <input id="of-party-mob" value="${IF.esc(ord?.partyMob || '')}" placeholder="Mobile No." style="flex:1;border:none;border-bottom:1px dashed var(--if-gold);border-radius:0;font-size:11.5px;background:transparent;padding:3px;">
+                            </div>
+                        </div>
+
+                        <div style="padding:8px;background:var(--if-cream);border-bottom:1.5px solid var(--if-primary);display:grid;grid-template-columns:1.7fr 0.65fr 0.7fr 0.85fr 0.85fr auto;gap:5px;align-items:end;">
+                            <div><label style="font-size:10px;font-weight:800;color:var(--if-primary);">Item / Design</label><input id="of-cur-name" placeholder="Design..." style="width:100%;padding:6px;" autocomplete="off"></div>
+                            <div><label style="font-size:10px;font-weight:800;color:var(--if-primary);">Qnty</label><input id="of-cur-qty" type="number" min="1" placeholder="0" style="width:100%;padding:6px;"></div>
+                            <div><label style="font-size:10px;font-weight:800;color:var(--if-primary);">Rate</label><input id="of-cur-rate" type="number" min="0" placeholder="0" style="width:100%;padding:6px;"></div>
+                            <div><label style="font-size:10px;font-weight:800;color:var(--if-primary);">Fold</label><input id="of-cur-fold" value="${IF.esc(ord?.fold || 'Box Fold')}" style="width:100%;padding:6px;"></div>
+                            <div><label style="font-size:10px;font-weight:800;color:var(--if-primary);">Cancel</label><input id="of-cur-cancel" value="-" style="width:100%;padding:6px;"></div>
+                            <button type="button" id="of-add-btn" class="if-btn-gold" style="padding:7px 10px;font-size:11.5px;" onclick="IF.ofAddBatchItem()">+ Add</button>
+                        </div>
+
+                        <div style="max-height:220px;overflow-y:auto;">
+                            <table class="if-ord-tbl">
+                                <thead><tr><th style="width:36px;">S.No</th><th>Particulars</th><th style="width:55px;">Qnty</th><th style="width:60px;">Rate</th><th style="width:76px;">Fold</th><th style="width:76px;">Cancel</th><th style="width:36px;">Del</th></tr></thead>
+                                <tbody id="of-items-tb"></tbody>
+                            </table>
+                        </div>
+
+                        <div style="margin-top:auto;padding:7px 10px;border-top:1.5px solid var(--if-primary);background:var(--if-cream);display:flex;justify-content:space-between;font-size:11.5px;color:var(--if-primary);">
+                            <strong id="of-batch-tot">Total: 0 Designs · 0 Pcs</strong>
+                            <strong id="of-firm-for">For: ${IF.esc(ord?.firmName || fObj.name || '-')}</strong>
+                        </div>
+                    </div>
+
+                    <div class="if-ord-side">
+                        <div class="if-ord-2">
+                            <div><label>No.</label><input id="of-no" value="${IF.esc(nextNo)}" placeholder="Order No."></div>
+                            <div><label>Date</label><input id="of-date" type="date" value="${ord?.date || IF.today()}"></div>
+                        </div>
+                        <div class="if-ord-box"><label>Tin No. / GSTIN</label><input id="of-tin" value="${IF.esc(ord?.gst || '')}" placeholder="TIN / GST"></div>
+                        <div class="if-ord-box"><label>Marka / Through</label><input id="of-marka" value="${IF.esc(ord?.marka || '')}" placeholder="Marka"></div>
+                        <div class="if-ord-box"><label>Transport</label><input id="of-tr" value="${IF.esc(ord?.transport || '')}" placeholder="Transport"></div>
+                        <div class="if-ord-box"><label>Agent Name</label><input id="of-agent" value="${IF.esc(ord?.agent || '')}" placeholder="Agent Name"></div>
+                        <div class="if-ord-box"><label>Box / Paper / No Box</label><input id="of-pack" value="${IF.esc(ord?.pack || 'Box')}" autocomplete="off"></div>
+                        <div class="if-ord-box"><label>Fold</label><input id="of-fold" value="${IF.esc(ord?.fold || 'Box Fold')}" autocomplete="off"></div>
+                        <div class="if-ord-box" style="border-bottom:none;"><label>Remarks</label><input id="of-rem" value="${IF.esc(ord?.remarks || '')}" placeholder="Enter = Save"></div>
+                    </div>
+                </div>
+            </div>
+
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:10px;flex-wrap:wrap;">
+                <div style="display:flex;gap:8px;align-items:center;">
+                    ${ord ? `<button type="button" class="if-btn-del" onclick="IF.ofDeleteOrder('${IF.esc(ord.id)}')">🗑️ Delete Order</button>` : ''}
+                    <small style="color:var(--if-muted);font-weight:700;">[Ctrl + Enter] se GST/Remarks ya Save par jayein</small>
+                </div>
+                <div style="display:flex;gap:8px;">
+                    <button type="button" class="if-btn" onclick="IF.ofPrintBook()">🖨️ Print A4 Form</button>
+                    <button type="button" class="if-btn-gold" onclick="IF.ofAskSave()">💾 ${ord ? 'Update' : 'Save'} Order [Ctrl+Enter]</button>
+                </div>
+            </div>
+
+            <div class="if-accept" id="if-accept-box">
+                <strong id="if-accept-msg">${ord ? 'Update Order Form?' : 'Save Order Form?'}</strong>
+                <div style="display:flex;gap:8px;">
+                    <button type="button" class="if-btn-gold" id="if-accept-yes">Yes (Y)</button>
+                    <button type="button" class="if-btn" onclick="IF.ofPrintBook()">🖨️ Print A4</button>
+                    <button type="button" class="if-btn" id="if-accept-no">No (N)</button>
+                </div>
+            </div>
+        `;
+
+        IF.renderShell(headL, left, '[Enter] Agla Box · [Shift+Enter] Pichhla · [Ctrl+Enter] Save · [Esc] Back');
+        renderBatchTable();
+
+        const batchIds = ['of-cur-name', 'of-cur-qty', 'of-cur-rate', 'of-cur-fold', 'of-cur-cancel'];
+        const focusOrder = [
+            'of-firm', 'of-party', 'of-party-addr', 'of-party-mob',
+            ...batchIds,
+            'of-no', 'of-date', 'of-tin', 'of-marka', 'of-tr', 'of-agent', 'of-pack', 'of-fold', 'of-rem'
+        ];
+
+        IF.onCustomFieldEnter = (id) => {
+            if (id === 'of-cur-cancel') {
+                IF.ofAddBatchItem();
+                return true;
+            }
+            return false;
+        };
+
+        IF.bindFormControls({
+            focusOrder,
+            sideBindings: {
+                'of-firm': {
+                    title: `List of Firms (${firms.length})`,
+                    noAutoHighlight: firms.length === 0,
+                    getItems: (q) => firms.filter((f) => !q || f.name.toLowerCase().includes(q.toLowerCase()))
+                        .map((f) => ({ id: f.id, label: f.name, meta: f.city || f.gst || 'Firm', f })),
+                    onPick: (it) => { s.selFirmId = it.id; applyFirmToHeader(it.f); IF.focusField('of-party'); }
+                },
+                'of-party': {
+                    title: `List of Parties (${parties.length})`,
+                    noAutoHighlight: true,
+                    getItems: (q) => parties.filter((x) => !q || `${x.name} ${x.city} ${x.marka} ${x.mob}`.toLowerCase().includes(q.toLowerCase()))
+                        .slice(0, 60).map((x) => ({ id: x.id, label: x.name, meta: `${x.city || ''} · ${x.marka || ''}` })),
+                    onPick: (it) => {
+                        s.selPartyId = it.id;
+                        const pr = parties.find((x) => x.id === it.id) || {};
+                        document.getElementById('of-party').value = pr.name || '';
+                        document.getElementById('of-party-addr').value = [pr.address, pr.city].filter(Boolean).join(', ');
+                        document.getElementById('of-party-mob').value = pr.mob || '';
+                        document.getElementById('of-tin').value = pr.gst || '';
+                        document.getElementById('of-marka').value = pr.marka || '';
+                        document.getElementById('of-tr').value = pr.transport || '';
+                        document.getElementById('of-agent').value = pr.agent || '';
+                        IF.focusField('of-cur-name');
+                    }
+                },
+                'of-cur-name': {
+                    title: `Designs List (${designOpts.length})`,
+                    noAutoHighlight: true,
+                    getItems: (q) => designOpts.filter((d) => !q || `${d.design} ${d.kariger}`.toLowerCase().includes(q.toLowerCase()))
+                        .slice(0, 60).map((d) => ({ label: d.design, meta: `${d.finishedQty} Pc Fin${d.kariger ? ` · ${d.kariger}` : ''}` })),
+                    onPick: (it) => { document.getElementById('of-cur-name').value = it.label; IF.focusField('of-cur-qty'); },
+                    onEmptyEnter: () => {
+                        if (s.batch.length) IF.focusField('of-no');
+                    }
+                },
+                'of-pack': {
+                    title: 'Packing Type',
+                    getItems: (q) => ['Box', 'Paper', 'No Box'].filter((x) => !q || x.toLowerCase().includes(q.toLowerCase())).map((x) => ({ label: x, meta: 'Pack' })),
+                    onPick: (it) => { document.getElementById('of-pack').value = it.label; IF.focusField('of-fold'); }
+                },
+                'of-fold': {
+                    title: 'Fold Type',
+                    getItems: (q) => ['Box Fold', 'Book Fold', 'Patti Fold', 'Roll Fold'].filter((x) => !q || x.toLowerCase().includes(q.toLowerCase())).map((x) => ({ label: x, meta: 'Fold' })),
+                    onPick: (it) => { document.getElementById('of-fold').value = it.label; IF.focusField('of-rem'); }
+                }
+            },
+            defaultSide: () => IF.renderSide('Batch Summary', `${s.batch.length} Items`, s.batch.map((r) => ({
+                label: r.name, meta: `${r.qty} Pc · ₹${r.rate}`
+            })), false),
+            onFinishForm: () => {
+                const curId = document.activeElement?.id || '';
+                if (batchIds.includes(curId)) {
+                    if (!s.batch.length) { IF.toast('⚠️ Kam se kam 1 item +Add karein!'); return IF.focusField('of-cur-name'); }
+                    const noEl = document.getElementById('of-no');
+                    if (noEl && !noEl.value.trim()) {
+                        IF.toast('➡️ Order No. bharein');
+                        return IF.focusField('of-no');
+                    }
+                    IF.focusField('of-tin');
+                    IF.toast('➡️ GST / Marka / Transport check karke [Ctrl+Enter] se Save karein');
+                } else {
+                    IF.ofAskSave();
+                }
+            }
+        });
+
+        IF.focusField(focusId);
+    }
+
+    function render(focusId = 'of-firm', ord = null) {
+        if (s.view === 'choice') return renderChoiceScreen();
+        if (s.view === 'register') return renderRegisterScreen();
+        return renderForm(focusId, ord);
+    }
+
+    /* ========================================================================
+       4. SAVE, DELETE & A4 ORDER PRINT
+    ======================================================================== */
+    IF.ofAskSave = () => {
+        const partyTxt = (document.getElementById('of-party')?.value || '').trim();
+        const ordNo = (document.getElementById('of-no')?.value || '').trim();
+        if (!partyTxt) { IF.toast('⚠️ Party Name bharein!'); return IF.focusField('of-party'); }
+        if (!ordNo) { IF.toast('⚠️ Order No. bharein!'); return IF.focusField('of-no'); }
+        if (!s.batch.length) { IF.toast('⚠️ Kam se kam 1 item add karein!'); return IF.focusField('of-cur-name'); }
+        if (s.isSaving) return IF.toast('⏳ Save chal raha hai...');
+
+        IF.askAccept(
+            () => IF.ofSaveOrder(),
+            () => IF.focusField('of-rem'),
+            s.editOrderId ? `Update Order #${ordNo}?` : `Save Order #${ordNo}?`
+        );
+    };
+
+    IF.ofSaveOrder = async () => {
+        if (s.isSaving) return;
+        const now = Date.now();
+        if (now - s.lastSaveTime < 1000) return IF.toast('⏳ 1 second baad try karein');
+
+        const partyTxt = DK().norm(document.getElementById('of-party')?.value || '');
+        const ordNo = (document.getElementById('of-no')?.value || '').trim();
+        const ordDate = document.getElementById('of-date')?.value || IF.today();
+        if (!partyTxt) { IF.toast('⚠️ Party Name bharein!'); return IF.focusField('of-party'); }
+        if (!ordNo) { IF.toast('⚠️ Order No. bharein!'); return IF.focusField('of-no'); }
+        if (!s.batch.length) { IF.toast('⚠️ 1 item add karein!'); return IF.focusField('of-cur-name'); }
+
+        s.isSaving = true;
+        s.lastSaveTime = now;
+        try {
+            const orders = DK().getSync(DK().KEYS.ORDERS).slice();
+            const parties = DK().getSync(DK().KEYS.PARTIES);
+            const matchedParty = parties.find((p) => (s.selPartyId && p.id === s.selPartyId) || DK().norm(p.name) === partyTxt);
+            const finalPartyId = matchedParty ? matchedParty.id : partyTxt;
+
+            const prevOrd = s.editOrderId ? orders.find((o) => o.id === s.editOrderId) : null;
+            const isActualEdit = Boolean(prevOrd);
+            const ordId = isActualEdit ? s.editOrderId : IF.genId('ord');
+
+            if (!isActualEdit) {
+                const dup = orders.find((o) => o.no === ordNo && o.partyId === finalPartyId && o.date === ordDate);
+                if (dup) return IF.toast(`⚠️ Order #${ordNo} (${IF.fmtDate(ordDate)}) pehle se saved hai!`);
+            }
+
+            let finalStatus = 'Pending';
+            if (isActualEdit && prevOrd) {
+                const hasCh = DK().getSync(DK().KEYS.CHALLANS).some((c) => c.orderId === s.editOrderId);
+                if (prevOrd.status === 'Complete' && !hasCh) finalStatus = 'Complete';
+            }
+
+            const rec = {
+                id: ordId,
+                no: ordNo,
+                date: ordDate,
+                firmId: s.selFirmId,
+                firmName: DK().norm(document.getElementById('of-firm')?.value || ''),
+                partyId: finalPartyId,
+                partyName: partyTxt,
+                partyAddress: document.getElementById('of-party-addr')?.value || '',
+                partyMob: document.getElementById('of-party-mob')?.value || '',
+                gst: document.getElementById('of-tin')?.value || '',
+                marka: document.getElementById('of-marka')?.value || '',
+                transport: document.getElementById('of-tr')?.value || '',
+                agent: document.getElementById('of-agent')?.value || '',
+                pack: document.getElementById('of-pack')?.value || 'Box',
+                fold: document.getElementById('of-fold')?.value || 'Box Fold',
+                remarks: document.getElementById('of-rem')?.value || '',
+                status: finalStatus,
+                items: s.batch.map((r) => ({ ...r }))
+            };
+
+            if (isActualEdit) {
+                const idx = orders.findIndex((o) => o.id === s.editOrderId);
+                orders[idx] = rec;
+                await DK().setAsync(DK().KEYS.ORDERS, orders);
+                if (DK().getSync(DK().KEYS.CHALLANS).some((c) => c.orderId === ordId)) {
+                    await DK().syncOrderStatus(rec.id);
+                }
+                IF.toast(`✅ Order #${ordNo} Update Ho Gaya!`);
+            } else {
+                orders.push(rec);
+                await DK().setAsync(DK().KEYS.ORDERS, orders);
+                IF.toast(`✅ Order #${ordNo} (${s.batch.length} items) Save Ho Gaya!`);
+            }
+
+            s.editOrderId = '';
+            s.selFirmId = '';
+            s.selPartyId = '';
+            s.batch = [];
+
+            if (typeof s.externalBack === 'function') {
+                const cb = s.externalBack;
+                s.externalBack = null;
+                cb();
+            } else if (s.fromRegister) {
+                s.fromRegister = false;
+                s.view = 'register';
+                render();
+            } else {
+                s.view = 'form';
+                render('of-firm', null);
+            }
+        } catch (err) {
+            console.error('[order:save]', err);
+            IF.toast(`❌ Save fail: ${err?.message || 'Error'}`);
+        } finally {
+            s.isSaving = false;
+        }
+    };
+
+    IF.ofDeleteOrder = (ordId) => {
+        if (!ordId || s.isDeleting) return;
+        const orders = DK().getSync(DK().KEYS.ORDERS);
+        const target = orders.find((o) => o.id === ordId);
+        if (!target) return IF.toast('⚠️ Order nahi mila!');
+        const linkedCh = DK().getSync(DK().KEYS.CHALLANS).filter((c) => c.orderId === ordId).length;
+        const msg = linkedCh
+            ? `⚠️ Order #${target.no} par ${linkedCh} Challan linked hain! Phir bhi Order delete karein?`
+            : `🗑️ Order #${target.no} delete karein?`;
+
+        IF.askAccept(async () => {
+            if (s.isDeleting) return;
+            s.isDeleting = true;
+            try {
+                await DK().setAsync(DK().KEYS.ORDERS, DK().getSync(DK().KEYS.ORDERS).filter((o) => o.id !== ordId));
+                if (s.editOrderId === ordId) s.editOrderId = '';
+                s.batch = [];
+                IF.toast(`🗑️ Order #${target.no} Delete Ho Gaya!`);
+                if (typeof s.externalBack === 'function') {
+                    const cb = s.externalBack;
+                    s.externalBack = null;
+                    cb();
+                } else {
+                    s.view = 'register';
+                    s.fromRegister = false;
+                    render();
+                }
+            } catch (err) {
+                console.error('[order:delete]', err);
+                IF.toast(`❌ Delete fail: ${err?.message || 'Error'}`);
+            } finally {
+                s.isDeleting = false;
+            }
+        }, null, msg);
+    };
+
+    function buildOrderA4HTML(data) {
+        const fObj = DK().getSync(DK().KEYS.FIRMS).find((x) => x.id === data.firmId || DK().norm(x.name) === DK().norm(data.firmName)) || {};
+        const totPcs = (data.items || []).reduce((a, b) => a + IF.num(b.qty), 0);
+        return `<html><head><title>Order #${IF.esc(data.no || '-')}</title><style>
+            @page { size: A4 portrait; margin: 10mm; }
+            body { font-family: Inter, Arial, sans-serif; margin: 0; color: #111; }
+            .bk { border: 2px solid #5A2E3C; }
+            .hd { background: #FAF6F0; border-bottom: 2px solid #5A2E3C; padding: 12px 14px; display: flex; justify-content: space-between; align-items: flex-start; }
+            .gr { display: grid; grid-template-columns: 1fr 235px; }
+            .mn { border-right: 1.5px solid #5A2E3C; display: flex; flex-direction: column; }
+            table { width: 100%; border-collapse: collapse; }
+            th, td { border: 1px solid #d9b86c; padding: 6px 7px; font-size: 12px; text-align: left; }
+            th { background: #FAF6F0; color: #5A2E3C; font-weight: 800; }
+            .sb { border-bottom: 1px solid #d9b86c; padding: 7px 10px; font-size: 12px; line-height: 1.45; }
+        </style></head><body>
+            <div class="bk">
+                <div class="hd">
+                    <div>
+                        <strong style="font-size:20px; color:#5A2E3C;">${IF.esc(data.firmName || fObj.name || 'INDIAN FABRICS')}</strong>
+                        <div style="font-size:11.5px; margin-top:3px;">GSTIN: ${IF.esc(fObj.gst || '-')} · ${IF.esc([fObj.address, fObj.city].filter(Boolean).join(', '))}</div>
+                    </div>
+                    <div style="text-align:right;">
+                        <strong style="color:#5A2E3C; font-size:15px;">ORDER FORM</strong>
+                        <div style="font-size:11.5px; margin-top:3px;">Mob: ${IF.esc(fObj.mob || '-')}</div>
+                    </div>
+                </div>
+                <div class="gr">
+                    <div class="mn">
+                        <div class="sb"><b>M/s.:</b> ${IF.esc(data.partyName || '-')}<br><small>${IF.esc(data.partyAddress || '-')} | Mob: ${IF.esc(data.partyMob || '-')}</small></div>
+                        <table>
+                            <thead><tr><th style="width:42px;">S.No</th><th>Particulars</th><th style="width:65px;">Qnty</th><th style="width:70px;">Rate</th><th style="width:88px;">Fold</th><th style="width:82px;">Cancel</th></tr></thead>
+                            <tbody>${(data.items || []).map((r, i) => `<tr><td>${i + 1}</td><td><b>${IF.esc(r.name)}</b></td><td><b>${r.qty}</b></td><td>${r.rate}</td><td>${IF.esc(r.fold)}</td><td>${IF.esc(r.cancel)}</td></tr>`).join('')}</tbody>
+                            <tfoot><tr><th colspan="2">TOTAL (${(data.items || []).length} Items)</th><th>${totPcs} Pcs</th><th colspan="3"></th></tr></tfoot>
+                        </table>
+                    </div>
+                    <div>
+                        <div class="sb"><b>No:</b> ${IF.esc(data.no)} &nbsp;|&nbsp; <b>Date:</b> ${IF.esc(IF.fmtDate(data.date))}</div>
+                        <div class="sb"><b>TIN/GST:</b> ${IF.esc(data.gst || '-')}</div>
+                        <div class="sb"><b>Marka:</b> ${IF.esc(data.marka || '-')}</div>
+                        <div class="sb"><b>Transport:</b> ${IF.esc(data.transport || '-')}</div>
+                        <div class="sb"><b>Agent:</b> ${IF.esc(data.agent || '-')}</div>
+                        <div class="sb"><b>Pack:</b> ${IF.esc(data.pack || '-')} &nbsp;|&nbsp; <b>Fold:</b> ${IF.esc(data.fold || '-')}</div>
+                        <div class="sb" style="border-bottom:none;"><b>Remarks:</b> ${IF.esc(data.remarks || '-')}</div>
+                    </div>
+                </div>
+            </div>
+            <script>window.onload=function(){window.focus();window.print();setTimeout(()=>window.close(),600);};<\/script>
+        </body></html>`;
+    }
+
+    function openOrderPrintWin(html) {
+        try {
+            const w = window.open('', '_blank', 'width=850,height=780');
+            if (!w) return IF.toast('⚠️ Popup block hai! Popups allow karein.');
+            w.document.open();
+            w.document.write(html);
+            w.document.close();
+        } catch (err) {
+            console.error('[order:print]', err);
+            IF.toast(`⚠️ Print error: ${err?.message || 'Blocked'}`);
+        }
+    }
+
+    IF.ofPrintBook = () => {
+        if (!s.batch.length) return IF.toast('⚠️ Print karne ke liye kam se kam 1 item add karein!');
+        const html = buildOrderA4HTML({
+            firmId: s.selFirmId,
+            firmName: document.getElementById('of-firm')?.value,
+            partyName: document.getElementById('of-party')?.value,
+            partyAddress: document.getElementById('of-party-addr')?.value,
+            partyMob: document.getElementById('of-party-mob')?.value,
+            no: document.getElementById('of-no')?.value,
+            date: document.getElementById('of-date')?.value,
+            gst: document.getElementById('of-tin')?.value,
+            marka: document.getElementById('of-marka')?.value,
+            transport: document.getElementById('of-tr')?.value,
+            agent: document.getElementById('of-agent')?.value,
+            pack: document.getElementById('of-pack')?.value,
+            fold: document.getElementById('of-fold')?.value,
+            remarks: document.getElementById('of-rem')?.value,
+            items: s.batch
+        });
+        openOrderPrintWin(html);
+    };
+
+    IF.ofPrintSaved = (ordId) => {
+        const ord = DK().getSync(DK().KEYS.ORDERS).find((o) => o.id === ordId);
+        if (!ord) return IF.toast('⚠️ Order nahi mila!');
+        openOrderPrintWin(buildOrderA4HTML(ord));
+    };
+
+    /* ========================================================================
+       5. PENDING / COMPLETE ALL ORDERS REPORT (FOR REPORTS MODULE)
+    ======================================================================== */
+    IF.openAllOrders = async (status = 'Pending', onBack = null) => {
+        ensureOrderStyles();
+        try {
+            await DK().preloadDukan();
+        } catch (err) {
+            console.error('[order:openAllOrders]', err);
+            IF.toast(`⚠️ Data load error: ${err?.message || 'Error'}`);
+        }
+        s.repStatus = status;
+        s.repStep = 'parties';
+        s.repPartyId = '';
+        s.repSearch = '';
+        s.repOrdSearch = '';
+        s.repPage = 1;
+        s.repNav = 0;
+        s.externalBack = onBack;
+        renderReport();
+    };
+
+    window.dkRepPage = (p) => { s.repPage = p; s.repNav = 0; renderReport(); };
+
+    function renderReport() {
+        IF.screen = 'dk-all-orders';
+        IF.onCustomFieldEnter = null;
+        IF.onEsc = () => {
+            if (s.repStep === 'orders') { s.repStep = 'parties'; s.repPage = 1; s.repNav = 0; renderReport(); }
+            else if (typeof s.externalBack === 'function') { const cb = s.externalBack; s.externalBack = null; cb(); }
+            else IF.openGateway();
+        };
+
+        const orders = DK().getSync(DK().KEYS.ORDERS);
+        const parties = DK().getSync(DK().KEYS.PARTIES);
+        const matchSt = (o) => s.repStatus === 'Pending' ? o.status !== 'Complete' : o.status === 'Complete';
+
+        if (s.repStep === 'parties') {
+            const getPList = () => {
+                const map = new Map();
+                orders.filter(matchSt).forEach((o) => {
+                    const pid = o.partyId || o.partyName;
+                    if (!map.has(pid)) {
+                        const pObj = parties.find((x) => x.id === pid) || {};
+                        map.set(pid, { id: pid, name: o.partyName || pObj.name || pid, city: pObj.city || '', count: 0, blob: '' });
+                    }
+                    const e = map.get(pid);
+                    e.count++;
+                    e.blob += ' ' + DK().getOrderProgress(o).searchText;
+                });
+                const q = s.repSearch.trim().toLowerCase();
+                return Array.from(map.values()).filter((x) => !q || `${x.name} ${x.city} ${x.blob}`.toLowerCase().includes(q));
+            };
+
+            const drawRows = () => {
+                const flt = getPList();
+                const pg = IF.paginate(flt, s.repPage, 25);
+                if (s.repNav >= pg.rows.length) s.repNav = Math.max(0, pg.rows.length - 1);
+                const tb = document.getElementById('rep-ptb');
+                if (tb) {
+                    tb.innerHTML = pg.rows.length ? pg.rows.map((p, i) => `
+                        <tr class="if-nav-row ${i === s.repNav ? 'active' : ''}" onclick="IF.repOpenParty('${IF.esc(p.id)}')">
+                            <td><strong>${IF.esc(p.name)}</strong></td>
+                            <td>${IF.esc(p.city || '-')}</td>
+                            <td style="text-align:right;"><strong>${p.count} ${s.repStatus}</strong></td>
+                        </tr>
+                    `).join('') : `<tr><td colspan="3" style="text-align:center; padding:16px; color:var(--if-muted);">Koi ${s.repStatus} party nahi</td></tr>`;
+                }
+                const pgBox = document.getElementById('rep-pg');
+                if (pgBox) pgBox.innerHTML = IF.pagerHTML(pg, 'dkRepPage');
+                IF.renderSide(`${s.repStatus} Parties`, `${flt.length} Parties`, pg.rows.map((p, i) => ({
+                    label: p.name, meta: `${p.count} Orders`, active: i === s.repNav
+                })), false);
+            };
+
+            IF.repOpenParty = (pid) => { s.repPartyId = pid; s.repStep = 'orders'; s.repOrdSearch = ''; s.repPage = 1; s.repNav = 0; renderReport(); };
+
+            IF.renderShell(`<h2>${s.repStatus} Orders — Party List</h2>`, `
+                <div class="if-row"><label>🔍 Search Party :</label><input id="rep-q" value="${IF.esc(s.repSearch)}" placeholder="Party, Marka, Design, Date..." autocomplete="off"></div>
+                <div class="table-responsive"><table class="if-tbl"><thead><tr><th>Party Name</th><th>City</th><th style="text-align:right;">Orders</th></tr></thead><tbody id="rep-ptb"></tbody></table></div>
+                <div id="rep-pg"></div>
+            `, '[↑ ↓] Party Chunein · [Enter] Orders Dekhein · [Esc] Back');
+            drawRows();
+
+            const qEl = document.getElementById('rep-q');
+            if (qEl) { qEl.addEventListener('input', () => { s.repSearch = qEl.value; s.repPage = 1; s.repNav = 0; drawRows(); }); qEl.focus(); }
+            IF.bindFormControls({
+                listNav: {
+                    selector: '#rep-ptb .if-nav-row',
+                    searchId: 'rep-q',
+                    getIdx: () => s.repNav,
+                    setIdx: (i) => { s.repNav = i; },
+                    onEnter: (i) => { const row = IF.paginate(getPList(), s.repPage, 25).rows[i]; if (row) IF.repOpenParty(row.id); }
+                }
+            });
+            return;
+        }
+
+        const pBase = orders.filter((o) => matchSt(o) && (o.partyId === s.repPartyId || o.partyName === s.repPartyId));
+        const pName = pBase[0]?.partyName || s.repPartyId;
+        const getFltOrd = () => {
+            const q = s.repOrdSearch.trim().toLowerCase();
+            return pBase.filter((o) => !q || DK().getOrderProgress(o).searchText.includes(q));
+        };
+
+        const showSide = (ord) => {
+            if (!ord) return IF.renderSide(pName, '0', [], false);
+            const prog = DK().getOrderProgress(ord);
+            IF.renderSide(`Order #${ord.no}`, `Marka: ${ord.marka || '-'}`, [
+                ...prog.items.map((x) => ({ label: x.name, meta: `Gaya ${x.sent}/${x.ordered} · Baki ${x.baki}` })),
+                ...prog.challans.map((c) => ({ label: `🚚 Ch #${c.no} (${IF.fmtDate(c.date)})`, meta: (c.items || []).map((ci) => `${ci.name}:${ci.qty}`).join(', ') }))
+            ], false);
+        };
+
+        const drawOrdRows = () => {
+            const flt = getFltOrd();
+            const pg = IF.paginate(flt, s.repPage, 25);
+            if (s.repNav >= pg.rows.length) s.repNav = Math.max(0, pg.rows.length - 1);
+            const tb = document.getElementById('rep-tb');
+            if (tb) {
+                tb.innerHTML = pg.rows.length ? pg.rows.map((o, i) => {
+                    const prog = DK().getOrderProgress(o);
+                    const detail = prog.items.map((x) => `<div><strong>${IF.esc(x.name)}</strong>: Ord <b>${x.ordered}</b> | <span style="color:#15803d;">Gaya ${x.sent}</span> | <span style="color:#b91c1c;">Baki ${x.baki}</span></div>`).join('');
+                    const chHTML = prog.challans.map((c) => `<div style="font-size:11px;color:var(--if-muted);">🚚 Ch #${IF.esc(c.no)} (${IF.fmtDate(c.date)})</div>`).join('');
+                    const canCh = s.repStatus === 'Pending' && typeof IF.loadOrderInChallan === 'function';
+                    return `
+                        <tr class="if-nav-row ${i === s.repNav ? 'active' : ''}" onclick="IF.repPick(${i})">
+                            <td><strong>#${IF.esc(o.no)}</strong><br><small>${IF.fmtDate(o.date)}</small></td>
+                            <td>${detail}${chHTML}</td>
+                            <td>${IF.esc(o.marka || '-')}</td>
+                            <td style="white-space:nowrap; text-align:right;">
+                                <button type="button" class="if-btn" style="padding:3px 7px;font-size:11px;" onclick="event.stopPropagation(); IF.openOrderEdit('${o.id}', () => IF.openAllOrders('${s.repStatus}'))">✏️ Edit</button>
+                                <button type="button" class="if-btn" style="padding:3px 7px;font-size:11px;" onclick="event.stopPropagation(); IF.ofPrintSaved('${o.id}')">🖨️</button>
+                                ${canCh ? `<button type="button" class="if-btn-gold" style="padding:3px 8px;font-size:11px;" onclick="event.stopPropagation(); IF.loadOrderInChallan('${IF.esc(o.partyId)}','${o.id}')">Challan →</button>` : ''}
+                            </td>
+                        </tr>
+                    `;
+                }).join('') : `<tr><td colspan="4" style="text-align:center; padding:16px; color:var(--if-muted);">Koi order nahi mila</td></tr>`;
+            }
+            const pgBox = document.getElementById('rep-ord-pg');
+            if (pgBox) pgBox.innerHTML = IF.pagerHTML(pg, 'dkRepPage');
+            showSide(pg.rows[s.repNav]);
+        };
+
+        IF.repBackParties = () => { s.repStep = 'parties'; s.repPage = 1; s.repNav = 0; renderReport(); };
+        IF.repPick = (i) => {
+            s.repNav = i;
+            const o = IF.paginate(getFltOrd(), s.repPage, 25).rows[i];
+            if (o) IF.openOrderEdit(o.id, () => renderReport());
+        };
+
+        IF.renderShell(`<h2>${IF.esc(pName)} → ${s.repStatus} Orders</h2><button type="button" class="if-btn" onclick="IF.repBackParties()">← Party List</button>`, `
+            <div class="if-row"><label>🔍 Universal Search :</label><input id="rep-ord-q" value="${IF.esc(s.repOrdSearch)}" placeholder="Marka, Design, Date, Order # ya Challan #..." autocomplete="off"></div>
+            <div class="table-responsive"><table class="if-tbl"><thead><tr><th>Order #</th><th>Item Hisab</th><th>Marka</th><th style="text-align:right;">Action</th></tr></thead><tbody id="rep-tb"></tbody></table></div>
+            <div id="rep-ord-pg"></div>
+        `, '[↑ ↓] Row · [Enter] Order Edit · [Esc] Party List');
+        drawOrdRows();
+
+        const oq = document.getElementById('rep-ord-q');
+        if (oq) { oq.addEventListener('input', () => { s.repOrdSearch = oq.value; s.repPage = 1; s.repNav = 0; drawOrdRows(); }); oq.focus(); }
+        IF.bindFormControls({
+            listNav: {
+                selector: '#rep-tb .if-nav-row',
+                searchId: 'rep-ord-q',
+                getIdx: () => s.repNav,
+                setIdx: (i) => { s.repNav = i; },
+                onHighlight: (i) => showSide(IF.paginate(getFltOrd(), s.repPage, 25).rows[i]),
+                onEnter: (i) => IF.repPick(i)
+            }
+        });
+    }
+})();

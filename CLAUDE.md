@@ -1,0 +1,11 @@
+# Indian Fabrics - Project Context
+- **Theme:** Maroon (#5A2E3C) + Cream (#FAF6F0). Premium UI, fully mobile responsive.
+- **Tech Stack:** Vanilla JS, IndexedDB (IFDB), NO frameworks.
+- **UI Rules:** Strict Tally-style keyboard engine (Enter = Next, Backspace on empty = Prev, Space = Clear field, Save asks Yes/No). Split-screen for Create/Alter.
+- **Completed:** Foundation, Theme, Masters Module (Create/Alter with Search, Tally keyboard).
+- **Next Module: Stock In.** 
+  - Dashboard -> Stock In -> Has 2 options: "Create Stock In" and "Stock Register".
+  - **Create Stock In:** Split screen. Left side Form (Date, Type: Loom/Supplier toggle, Name, Saree, Qty). Right side List (Karigers if Loom, Suppliers if Supplier). Uses Tally keyboard.
+  - **Stock Register:** Full-width list of all inward entries. Date filter. Click row to Edit/Delete.
+  - **Register UI Feature:** Add 3 summary cards at the top of the Stock Register: "Loom Stock" (total pcs), "Supplier Stock" (total pcs), "Total Stock" (sum of both). Cards should be compact and fit side-by-side on mobile.
+  - **Data Flow:** Saving Stock In adds `{type: 'in', aai: qty, ...}` to `if_saree_history`.
