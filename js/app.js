@@ -59,6 +59,36 @@
         GW_ITEMS[i].fn();
     };
 
+    // PWA Install Prompt Handling
+    let deferredInstallPrompt = null;
+
+    window.addEventListener('beforeinstallprompt', (e) => {
+        e.preventDefault();
+        deferredInstallPrompt = e;
+        const btn = document.getElementById('if-install-btn');
+        if (btn) btn.style.display = '';
+    });
+
+    window.addEventListener('appinstalled', () => {
+        deferredInstallPrompt = null;
+        const btn = document.getElementById('if-install-btn');
+        if (btn) btn.style.display = 'none';
+        if (typeof IF.toast === 'function') {
+            IF.toast('Indian Fabrics app install ho gaya!');
+        }
+    });
+
+    IF.installApp = async () => {
+        if (!deferredInstallPrompt) return;
+        deferredInstallPrompt.prompt();
+        const { outcome } = await deferredInstallPrompt.userChoice;
+        if (outcome === 'accepted') {
+            deferredInstallPrompt = null;
+            const btn = document.getElementById('if-install-btn');
+            if (btn) btn.style.display = 'none';
+        }
+    };
+
     // Bootstrap
     (async () => {
         await IFDB.init();
