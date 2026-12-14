@@ -4,7 +4,8 @@
     const IF = window.IF = window.IF || {};
     const DK = () => IF._DK;
 
-    const CFG_KEY = 'if_bc_print_cfg_v2';
+    const CFG_KEY = 'if_bc_print_cfg_v3';
+    const BRIDGE_URL = 'http://127.0.0.1:9123';
 
     const s = {
         view: 'choice', // 'choice' | 'form' | 'register'
@@ -17,7 +18,10 @@
         regNav: 0,
         isSaving: false,
         isDeleting: false,
-        lastSaveTime: 0
+        lastSaveTime: 0,
+        bridgeOk: false,
+        bridgePrinter: 'TSC TE244 (Copy 1)',
+        bridgePrinters: []
     };
 
     function loadPrintCfg() {
@@ -25,13 +29,14 @@
             const raw = localStorage.getItem(CFG_KEY);
             const parsed = raw ? JSON.parse(raw) : {};
             return {
-                mode: parsed.mode || 'tsc_user_4x6',
+                mode: parsed.mode || 'tsc_direct',
                 gap: parsed.gap !== undefined && Number.isFinite(Number(parsed.gap)) ? Number(parsed.gap) : 3.0,
-                top: parsed.top !== undefined && Number.isFinite(Number(parsed.top)) ? Number(parsed.top) : 0.5,
-                textOnly: !!parsed.textOnly
+                top: parsed.top !== undefined && Number.isFinite(Number(parsed.top)) ? Number(parsed.top) : 0.0,
+                textOnly: !!parsed.textOnly,
+                printer: parsed.printer || 'TSC TE244 (Copy 1)'
             };
         } catch {
-            return { mode: 'tsc_user_4x6', gap: 3.0, top: 0.5, textOnly: false };
+            return { mode: 'tsc_direct', gap: 3.0, top: 0.0, textOnly: false, printer: 'TSC TE244 (Copy 1)' };
         }
     }
 
@@ -40,12 +45,13 @@
         const write = () => {
             try {
                 const gapRaw = parseFloat(document.getElementById('bc-gap')?.value ?? '3.0');
-                const topRaw = parseFloat(document.getElementById('bc-top')?.value ?? '0.5');
+                const topRaw = parseFloat(document.getElementById('bc-top')?.value ?? '0.0');
                 const cfg = {
-                    mode: document.getElementById('bc-psize')?.value || 'tsc_user_4x6',
+                    mode: document.getElementById('bc-psize')?.value || 'tsc_direct',
                     gap: Number.isFinite(gapRaw) ? gapRaw : 3.0,
-                    top: Number.isFinite(topRaw) ? topRaw : 0.5,
-                    textOnly: !!document.getElementById('bc-textonly')?.checked
+                    top: Number.isFinite(topRaw) ? topRaw : 0.0,
+                    textOnly: !!document.getElementById('bc-textonly')?.checked,
+                    printer: (document.getElementById('bc-printer')?.value || s.bridgePrinter || 'TSC TE244 (Copy 1)').trim()
                 };
                 localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
             } catch (_) {}
@@ -54,6 +60,37 @@
         if (immediate === true) return write();
         _cfgTimer = setTimeout(write, 250);
     };
+
+    async function checkBridgeStatus() {
+        const badge = document.getElementById('bc-bridge-status');
+        try {
+            const ctrl = new AbortController();
+            const t = setTimeout(() => ctrl.abort(), 1400);
+            const res = await fetch(`${BRIDGE_URL}/status`, { signal: ctrl.signal });
+            clearTimeout(t);
+            const data = await res.json();
+            if (data && data.ok) {
+                s.bridgeOk = true;
+                s.bridgePrinter = data.printer || s.bridgePrinter;
+                s.bridgePrinters = Array.isArray(data.printers) ? data.printers : [];
+                if (badge) {
+                    badge.style.color = '#15803d';
+                    badge.textContent = `🟢 Direct TSC Ready (${s.bridgePrinter})`;
+                }
+                const pInp = document.getElementById('bc-printer');
+                if (pInp && !pInp.value.trim()) pInp.value = s.bridgePrinter;
+                return true;
+            }
+        } catch (_) {}
+        s.bridgeOk = false;
+        if (badge) {
+            badge.style.color = '#b91c1c';
+            badge.textContent = '🔴 Print Helper Band Hai (Start-TSC-Print.bat chalu karein)';
+        }
+        return false;
+    }
+
+    IF.bcCheckBridge = () => checkBridgeStatus();
 
     IF.openBarcode = async () => {
         try {
@@ -136,7 +173,7 @@
                 </div>
             </div>
             <button type="button" class="if-choice-btn ${s.choiceIdx === 0 ? 'active' : ''}" onclick="IF.bcOpenChoice(0)">
-                <span>🏷️ <span class="if-gw-key">D</span>esign &amp; Barcode (New / TSC Print)</span>
+                <span>🏷️ <span class="if-gw-key">D</span>esign &amp; Barcode (New / Direct TSC)</span>
                 <span class="if-cnt-pill">${finRows.length} Fin</span>
             </button>
             <button type="button" class="if-choice-btn ${s.choiceIdx === 1 ? 'active' : ''}" onclick="IF.bcOpenChoice(1)">
@@ -145,9 +182,9 @@
             </button>
         `;
 
-        IF.renderShell('<h2>Naming &amp; Barcoding (TSC 2-Up)</h2>', left, '[↑ ↓] Option Chunein · [Enter] Kholein · [D / R] Shortcut · [Esc] Gateway');
+        IF.renderShell('<h2>Naming &amp; Barcoding (Direct TSPL)</h2>', left, '[↑ ↓] Option Chunein · [Enter] Kholein · [D / R] Shortcut · [Esc] Gateway');
         IF.renderSide('Barcoding Summary', `${designs.length} Saved`, [
-            { label: 'Design & Barcode', meta: 'Naya Naming / TSC Print', active: s.choiceIdx === 0 },
+            { label: 'Design & Barcode', meta: 'Direct TSC Print', active: s.choiceIdx === 0 },
             { label: 'Barcode Register', meta: `${designs.length} Saved`, active: s.choiceIdx === 1 },
             { label: 'Finished Stock Designs', meta: `${finRows.length} Active` }
         ], false);
@@ -295,7 +332,7 @@
     }
 
     /* ========================================================================
-       3. DESIGN & BARCODE ENTRY FORM (INDEPENDENT OF STOCK)
+       3. DESIGN & BARCODE ENTRY FORM
     ======================================================================== */
     function renderFormScreen(focusId = 'bc-kar') {
         const designs = DK().getSync(DK().KEYS.DESIGNS);
@@ -322,14 +359,12 @@
             <div class="if-row"><label>Barcode Code :</label><input id="bc-code" value="${IF.esc(cur?.code || '')}" placeholder="Jaise: RASHMIKA-KT" oninput="IF.bcUpdSticker()" autocomplete="off"></div>
             <div class="if-row"><label>Finished Stock (Info) :</label><input id="bc-fin" value="${liveFin} Pcs (Stock mandatory nahi hai)" readonly style="background:var(--if-cream); color:${liveFin < 0 ? '#b91c1c' : '#15803d'};"></div>
             <div class="if-row">
-                <label>Sticker Qty &amp; Size :</label>
+                <label>Sticker Qty &amp; Mode :</label>
                 <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-                    <input type="number" id="bc-pqty" value="${liveFin > 0 ? liveFin : 10}" min="1" style="width:70px;" title="Total Stickers">
-                    <select id="bc-psize" onchange="IF.bcSavePrintCfg()" style="flex:1; min-width:190px;">
-                        <option value="tsc_user_4x6" ${cfg.mode === 'tsc_user_4x6' ? 'selected' : ''}>TSC USER (101.6×152.4mm · 5 Rows=10)</option>
-                        <option value="tsc2up" ${cfg.mode === 'tsc2up' ? 'selected' : ''}>TSC 2-Up Roll (25mm Row)</option>
-                        <option value="tsc1up" ${cfg.mode === 'tsc1up' ? 'selected' : ''}>TSC 1-Up Roll (50×25mm)</option>
-                        <option value="a4" ${cfg.mode === 'a4' ? 'selected' : ''}>A4 Sticker Sheet</option>
+                    <input type="number" id="bc-pqty" value="${liveFin > 0 ? liveFin : 10}" min="1" style="width:75px;" title="Total Stickers">
+                    <select id="bc-psize" onchange="IF.bcSavePrintCfg()" style="flex:1; min-width:200px;">
+                        <option value="tsc_direct" ${cfg.mode === 'tsc_direct' ? 'selected' : ''}>Direct TSC 2-Up (Exact Any Qty · No Popup)</option>
+                        <option value="a4" ${cfg.mode === 'a4' ? 'selected' : ''}>A4 Sticker Sheet (Normal Printer)</option>
                     </select>
                 </div>
             </div>
@@ -340,7 +375,7 @@
                         Top: <input type="number" id="bc-top" value="${cfg.top}" step="0.5" min="-5" max="10" style="width:58px;" oninput="IF.bcSavePrintCfg()">
                     </label>
                     <label style="display:inline-flex; align-items:center; gap:5px; font-size:12px;">
-                        Gap: <input type="number" id="bc-gap" value="${cfg.gap}" step="0.2" min="0" max="10" style="width:58px;" oninput="IF.bcSavePrintCfg()">
+                        Gap: <input type="number" id="bc-gap" value="${cfg.gap}" step="0.5" min="0" max="10" style="width:58px;" oninput="IF.bcSavePrintCfg()">
                     </label>
                     <label style="display:inline-flex; align-items:center; gap:6px; font-size:12px; cursor:pointer;">
                         <input type="checkbox" id="bc-textonly" ${cfg.textOnly ? 'checked' : ''} onchange="IF.bcSavePrintCfg(); IF.bcUpdSticker();" style="width:auto;">
@@ -348,9 +383,14 @@
                     </label>
                 </div>
             </div>
-            <div style="font-size:11px; color:var(--if-muted); margin:-2px 0 8px 165px;">
-                Chrome Print popup me sirf <b>Margins: None</b> aur <b>Headers and footers: OFF</b> rakhein (10 stickers = 1 full sheet).
+            <div class="if-row">
+                <label>TSC Printer :</label>
+                <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                    <input id="bc-printer" value="${IF.esc(cfg.printer)}" oninput="IF.bcSavePrintCfg()" style="flex:1; min-width:170px;" placeholder="TSC TE244 (Copy 1)">
+                    <button type="button" class="if-btn" onclick="IF.bcCheckBridge()" style="padding:6px 10px;">↻ Check</button>
+                </div>
             </div>
+            <div style="font-size:11.5px; font-weight:700; margin:0 0 8px 165px;" id="bc-bridge-status">Checking Direct TSC Print Helper...</div>
 
             <div style="display:flex; gap:16px; align-items:center; flex-wrap:wrap; background:var(--if-cream); border:1px solid var(--if-gold); padding:14px; border-radius:10px; margin:12px 0;">
                 <div id="if-bc-prev" style="width:225px; border:1px solid var(--if-gold); border-radius:6px; padding:7px 10px; background:#fff; text-align:center;"></div>
@@ -372,6 +412,7 @@
 
         IF.renderShell(headL, left, '[Enter] Agla Box · [Shift+Enter] Pichhla · [Ctrl+Enter] Save · [Esc] Back');
         IF.bcUpdSticker();
+        checkBridgeStatus();
 
         IF.onCustomFieldEnter = (id) => {
             if (id === 'bc-des') {
@@ -616,144 +657,166 @@
     };
 
     /* ========================================================================
-       4. TSC PRINT ENGINE (MATCHED TO USER 101.6×152.4mm + 3.0mm GAP)
+       4. DIRECT TSPL GENERATOR (203 DPI / 8 DOTS PER MM, 101.6x25mm 2-UP)
     ======================================================================== */
-    function printStickerJob(sp, nm, cd, count, mode, textOnly = false, gapMm = 3.0, topMm = 0.5) {
+    const tsplClean = (v) => String(v || '').replace(/"/g, "'").replace(/[\r\n]+/g, ' ').trim();
+    const code39Clean = (v) => String(v || 'SAREE').toUpperCase().replace(/[^0-9A-Z\-. $/+%]/g, '').trim() || 'SAREE';
+
+    function buildSingleStickerTSPL(centerX, topDots, sp, nm, cd, textOnly) {
+        const lines = [];
+        const safeSp = tsplClean(sp);
+        const safeNm = tsplClean(nm);
+        const safeCd = code39Clean(cd || nm);
+
+        const drawCenteredText = (txt, y, maxWidthDots = 368) => {
+            if (!txt) return;
+            let font = '2', charW = 12;
+            if (txt.length * 12 > maxWidthDots) { font = '1'; charW = 8; }
+            const maxChars = Math.floor(maxWidthDots / charW);
+            const clipped = txt.slice(0, maxChars);
+            const x = Math.max(10, Math.round(centerX - (clipped.length * charW) / 2));
+            lines.push(`TEXT ${x},${y},"${font}",0,1,1,"${clipped}"`);
+        };
+
+        if (textOnly) {
+            drawCenteredText(safeSp, 48 + topDots, 368);
+            const bigTxt = tsplClean(safeCd || safeNm);
+            let font = '4', charW = 24;
+            if (bigTxt.length * 24 > 368) { font = '3'; charW = 16; }
+            if (bigTxt.length * charW > 368) { font = '2'; charW = 12; }
+            const clipped = bigTxt.slice(0, Math.floor(368 / charW));
+            const bx = Math.max(10, Math.round(centerX - (clipped.length * charW) / 2));
+            lines.push(`TEXT ${bx},${96 + topDots},"${font}",0,1,1,"${clipped}"`);
+            return lines;
+        }
+
+        // Line 1: Top Specs
+        drawCenteredText(safeSp, 14 + topDots, 368);
+
+        // Line 2: Bold Design Name
+        let nmFont = '4', nmW = 24;
+        if (safeNm.length * 24 > 368) { nmFont = '3'; nmW = 16; }
+        if (safeNm.length * nmW > 368) { nmFont = '2'; nmW = 12; }
+        const nmClip = safeNm.slice(0, Math.floor(368 / nmW));
+        const nmX = Math.max(10, Math.round(centerX - (nmClip.length * nmW) / 2));
+        lines.push(`TEXT ${nmX},${40 + topDots},"${nmFont}",0,1,1,"${nmClip}"`);
+
+        // Line 3: Code-39 Barcode (auto-fit narrow/wide inside 368 dots)
+        const totalChars = safeCd.length + 2; // + start/stop '*'
+        let narrow = 2, wide = 4;
+        let bcWidth = totalChars * (7 * narrow + 3 * wide);
+        if (bcWidth > 360) {
+            narrow = 1; wide = 3;
+            bcWidth = totalChars * (7 * narrow + 3 * wide);
+        }
+        if (bcWidth > 360) {
+            narrow = 1; wide = 2;
+            bcWidth = totalChars * (7 * narrow + 3 * wide);
+        }
+        const bcX = Math.max(12, Math.round(centerX - bcWidth / 2));
+        lines.push(`BARCODE ${bcX},${78 + topDots},"39",56,0,0,${narrow},${wide},"${safeCd}"`);
+
+        // Line 4: Human-readable Code below barcode
+        drawCenteredText(safeCd, 142 + topDots, 368);
+
+        return lines;
+    }
+
+    function buildFullTSPL(sp, nm, cd, count, textOnly, gapMm, topMm) {
+        const safeGap = Math.max(0, Math.min(10, Number(gapMm) || 3.0));
+        const topDots = Math.round((Number(topMm) || 0) * 8);
+        const leftCenterX = 204;   // 25.5mm (inside 1.3mm..49.8mm)
+        const rightCenterX = 608;  // 76.0mm (inside 51.8mm..100.3mm)
+
+        const fullRows = Math.floor(count / 2);
+        const hasOdd = (count % 2) === 1;
+
+        const cmds = [
+            'SIZE 101.6 mm,25 mm',
+            `GAP ${safeGap} mm,0 mm`,
+            'DIRECTION 1,0',
+            'REFERENCE 0,0',
+            'OFFSET 0 mm',
+            'SET PEEL OFF',
+            'SET TEAR ON'
+        ];
+
+        if (fullRows > 0) {
+            cmds.push('CLS');
+            cmds.push(...buildSingleStickerTSPL(leftCenterX, topDots, sp, nm, cd, textOnly));
+            cmds.push(...buildSingleStickerTSPL(rightCenterX, topDots, sp, nm, cd, textOnly));
+            cmds.push(`PRINT ${fullRows},1`);
+        }
+
+        if (hasOdd) {
+            cmds.push('CLS');
+            cmds.push(...buildSingleStickerTSPL(leftCenterX, topDots, sp, nm, cd, textOnly));
+            cmds.push('PRINT 1,1');
+        }
+
+        return cmds.join('\r\n') + '\r\n';
+    }
+
+    async function sendDirectTSPL(sp, nm, cd, count, cfg) {
+        const tspl = buildFullTSPL(sp, nm, cd, count, cfg.textOnly, cfg.gap, cfg.top);
+        try {
+            const res = await fetch(`${BRIDGE_URL}/print`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ printer: cfg.printer, tspl })
+            });
+            const data = await res.json();
+            if (!res.ok || !data.ok) {
+                throw new Error(data?.error || 'Print fail');
+            }
+            s.bridgeOk = true;
+            IF.toast(`✅ ${count} Stickers Direct Print Hue (${data.printer || cfg.printer})!`);
+        } catch (err) {
+            console.error('[barcode:directTSPL]', err);
+            await checkBridgeStatus();
+            IF.toast(`❌ Direct Print Fail: Start-TSC-Print.bat chalu karein (${err?.message || 'Not connected'})`);
+        }
+    }
+
+    function printA4Browser(sp, nm, cd, count, textOnly) {
         try {
             const svg = DK().barcodeSVG(cd, 22);
-
             const cellHTML = textOnly
-                ? `<div class="lbl lbl-2line">
-                       <div class="sp sp-2line">${IF.esc(sp)}</div>
-                       <div class="cd cd-2line">${IF.esc(cd || nm)}</div>
-                   </div>`
-                : `<div class="lbl">
-                       <div class="sp">${IF.esc(sp)}</div>
-                       <div class="nm">${IF.esc(nm)}</div>
-                       <div class="bc">${svg}</div>
-                       <div class="cd">${IF.esc(cd)}</div>
-                   </div>`;
-
-            let bodyHTML = '';
-            let pageCSS = '';
-            const safeTop = Math.max(-5, Math.min(10, Number(topMm) || 0));
-            const safeGap = Math.max(0, Math.min(10, Number(gapMm) || 0));
-
-            if (mode === 'tsc_user_4x6') {
-                // Exact match to TSC TE244 USER (101.6mm x 152.4mm Portrait, Left/Right 1.3mm, Gap 3.0mm)
-                // 5 rows (10 stickers) per 152.4mm sheet; CSS size matches driver Portrait 100% (no 90deg rotation!)
-                pageCSS = `
-                    @page { size: 101.6mm 152.4mm; margin: 0; }
-                    html, body { margin: 0 !important; padding: 0 !important; width: 101.6mm; background: #fff; }
-                    .sheet {
-                        width: 101.6mm;
-                        height: 151mm;
-                        padding: ${safeTop}mm 1.3mm 0 1.3mm;
-                        box-sizing: border-box;
-                        overflow: hidden;
-                        page-break-after: always;
-                        break-after: page;
-                    }
-                    .sheet:last-child { page-break-after: auto; break-after: auto; }
-                    .row2 {
-                        width: 99mm;
-                        height: 25mm;
-                        margin: 0 auto ${safeGap}mm auto;
-                        box-sizing: border-box;
-                        display: flex;
-                        justify-content: space-between;
-                        align-items: center;
-                        gap: 2mm;
-                        overflow: hidden;
-                    }
-                    .row2:last-child { margin-bottom: 0; }
-                    .lbl { width: 48.5mm; height: 24mm; padding: 0.4mm 1.2mm; box-sizing: border-box; text-align: center; display: flex; flex-direction: column; justify-content: center; align-items: center; overflow: hidden; }`;
-
-                for (let p = 0; p < count; p += 10) {
-                    let sheetRows = '';
-                    for (let r = 0; r < 5 && (p + r * 2) < count; r++) {
-                        const i = p + r * 2;
-                        sheetRows += `<div class="row2">${cellHTML}${i + 1 < count ? cellHTML : '<div class="lbl"></div>'}</div>`;
-                    }
-                    bodyHTML += `<div class="sheet">${sheetRows}</div>`;
-                }
-            } else if (mode === 'tsc2up') {
-                pageCSS = `
-                    @page { margin: 0; }
-                    html, body { margin: 0 !important; padding: 0 !important; width: 101.6mm; background: #fff; }
-                    .row2 {
-                        width: 99mm;
-                        height: 24.4mm;
-                        padding-top: ${safeTop}mm;
-                        margin: 0 auto;
-                        box-sizing: border-box;
-                        display: flex;
-                        justify-content: space-between;
-                        align-items: center;
-                        gap: 2mm;
-                        overflow: hidden;
-                        page-break-inside: avoid;
-                        break-inside: avoid;
-                        page-break-after: always;
-                        break-after: page;
-                    }
-                    .row2:last-child { page-break-after: auto; break-after: auto; }
-                    .lbl { width: 48.5mm; height: 23.5mm; padding: 0.4mm 1.2mm; box-sizing: border-box; text-align: center; display: flex; flex-direction: column; justify-content: center; align-items: center; overflow: hidden; }`;
-                for (let i = 0; i < count; i += 2) {
-                    bodyHTML += `<div class="row2">${cellHTML}${i + 1 < count ? cellHTML : '<div class="lbl"></div>'}</div>`;
-                }
-            } else if (mode === 'tsc1up') {
-                pageCSS = `
-                    @page { margin: 0; }
-                    html, body { margin: 0 !important; padding: 0 !important; width: 50mm; background: #fff; }
-                    .lbl {
-                        width: 50mm;
-                        height: 24.4mm;
-                        padding: ${Math.max(0.4, safeTop)}mm 1.5mm 0.4mm;
-                        box-sizing: border-box;
-                        text-align: center;
-                        display: flex;
-                        flex-direction: column;
-                        justify-content: center;
-                        align-items: center;
-                        overflow: hidden;
-                        page-break-inside: avoid;
-                        break-inside: avoid;
-                        page-break-after: always;
-                        break-after: page;
-                    }
-                    .lbl:last-child { page-break-after: auto; break-after: auto; }`;
-                bodyHTML = Array(count).fill(cellHTML).join('');
-            } else {
-                pageCSS = `
-                    @page { size: A4; margin: 8mm; }
-                    html, body { margin: 0; padding: 0; background: #fff; }
-                    body { display: flex; flex-wrap: wrap; gap: 3mm; align-content: flex-start; }
-                    .lbl { width: 50mm; height: 25mm; border: 1px dashed #ccc; padding: 1mm 1.5mm; box-sizing: border-box; text-align: center; display: flex; flex-direction: column; justify-content: center; align-items: center; page-break-inside: avoid; break-inside: avoid; overflow: hidden; }`;
-                bodyHTML = Array(count).fill(cellHTML).join('');
-            }
+                ? `<div class="lbl lbl-2line"><div class="sp sp-2line">${IF.esc(sp)}</div><div class="cd cd-2line">${IF.esc(cd || nm)}</div></div>`
+                : `<div class="lbl"><div class="sp">${IF.esc(sp)}</div><div class="nm">${IF.esc(nm)}</div><div class="bc">${svg}</div><div class="cd">${IF.esc(cd)}</div></div>`;
+            const bodyHTML = Array(count).fill(cellHTML).join('');
 
             const w = window.open('', '_blank', 'width=850,height=600');
             if (!w) return IF.toast('⚠️ Popup block hai! Browser me popups allow karein.');
             w.document.open();
             w.document.write(`<!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>TSC Sticker Print</title>
+<html><head><meta charset="utf-8"><title>A4 Sticker Print</title>
 <style>
+    @page { size: A4; margin: 8mm; }
     * { font-family: Arial, Helvetica, sans-serif; color: #000 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-    ${pageCSS}
-    .sp { font-size: 7.4pt; font-weight: 800; line-height: 1.08; white-space: nowrap; max-width: 46mm; overflow: hidden; text-overflow: ellipsis; letter-spacing: -0.2px; }
+    html, body { margin: 0; padding: 0; background: #fff; display: flex; flex-wrap: wrap; gap: 3mm; align-content: flex-start; }
+    .lbl { width: 50mm; height: 25mm; border: 1px dashed #ccc; padding: 1mm 1.5mm; box-sizing: border-box; text-align: center; display: flex; flex-direction: column; justify-content: center; align-items: center; page-break-inside: avoid; break-inside: avoid; overflow: hidden; }
+    .sp { font-size: 7.4pt; font-weight: 800; line-height: 1.08; white-space: nowrap; max-width: 46mm; overflow: hidden; text-overflow: ellipsis; }
     .nm { font-size: 10.6pt; font-weight: 900; line-height: 1.08; margin: 0.4mm 0; max-width: 46mm; white-space: nowrap; overflow: hidden; }
     .bc { width: 38mm; height: 6.4mm; display: flex; align-items: center; justify-content: center; }
     .bc svg { width: 100%; height: 100%; shape-rendering: crispEdges; }
-    .cd { font-size: 8.2pt; font-weight: 800; line-height: 1.08; margin-top: 0.4mm; letter-spacing: 0.3px; }
+    .cd { font-size: 8.2pt; font-weight: 800; line-height: 1.08; margin-top: 0.4mm; }
     .lbl-2line { justify-content: center; gap: 2mm; }
-    .sp-2line { font-size: 8.2pt; font-weight: 800; letter-spacing: -0.25px; max-width: 46.5mm; }
-    .cd-2line { font-size: 10.8pt; font-weight: 900; letter-spacing: 0.7px; margin-top: 0; }
+    .sp-2line { font-size: 8.2pt; font-weight: 800; max-width: 46.5mm; }
+    .cd-2line { font-size: 10.8pt; font-weight: 900; }
 </style></head><body>${bodyHTML}<script>window.onload=function(){window.focus();window.print();setTimeout(()=>window.close(),600);};<\/script></body></html>`);
             w.document.close();
         } catch (err) {
-            console.error('[barcode:print]', err);
+            console.error('[barcode:a4print]', err);
             IF.toast(`⚠️ Print error: ${err?.message || 'Error'}`);
+        }
+    }
+
+    function printStickerJob(sp, nm, cd, count, cfg) {
+        if (cfg.mode === 'a4') {
+            printA4Browser(sp, nm, cd, count, cfg.textOnly);
+        } else {
+            sendDirectTSPL(sp, nm, cd, count, cfg);
         }
     }
 
@@ -764,7 +827,7 @@
         const sp = (document.getElementById('bc-spec')?.value || '3.60 CM EMB. JHALAR').toUpperCase();
         const nm = (document.getElementById('bc-des')?.value || 'RASHMIKA').toUpperCase();
         const cd = (document.getElementById('bc-code')?.value || `${nm}-KT`).toUpperCase();
-        printStickerJob(sp, nm, cd, count, cfg.mode, cfg.textOnly, cfg.gap, cfg.top);
+        printStickerJob(sp, nm, cd, count, cfg);
     };
 
     IF.bcQuickPrint = (id) => {
@@ -776,6 +839,6 @@
         if (input === null) return;
         const count = Math.max(1, parseInt(input, 10) || defaultQty);
         const cfg = loadPrintCfg();
-        printStickerJob(d.specs || '3.60 CM EMB. JHALAR', d.design, d.code || `${d.design}-KT`, count, cfg.mode, cfg.textOnly, cfg.gap, cfg.top);
+        printStickerJob(d.specs || '3.60 CM EMB. JHALAR', d.design, d.code || `${d.design}-KT`, count, cfg);
     };
 })();
