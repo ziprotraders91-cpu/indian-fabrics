@@ -663,7 +663,7 @@
     };
 
     /* ========================================================================
-       4. AUTO-FIT DIRECT TSPL GENERATOR (203 DPI · NEVER CLIPS LONG NAMES)
+       4. AUTO-FIT DIRECT TSPL GENERATOR (203 DPI · BALANCED LEFT & RIGHT)
     ======================================================================== */
     const tsplClean = (v) => String(v || '').replace(/"/g, "'").replace(/[\r\n]+/g, ' ').trim();
     const code39Clean = (v) => String(v || 'SAREE').toUpperCase().replace(/[^0-9A-Z\-. $/+%]/g, '').trim() || 'SAREE';
@@ -673,14 +673,13 @@
         const safeSp = tsplClean(sp);
         const safeNm = tsplClean(nm);
         const safeCd = code39Clean(cd || nm);
-        const safeWidth = maxX - minX; // ~328-336 dots (~41mm inside 48mm sticker)
+        const safeWidth = maxX - minX;
 
-        // Real-world TSC 203 DPI font char widths (including inter-char spacing)
         const fontSpecs = {
             '4':   { font: '4', xm: 1, ym: 1, w: 22, h: 32 },
             '3':   { font: '3', xm: 1, ym: 1, w: 17, h: 24 },
             '2':   { font: '2', xm: 1, ym: 1, w: 14, h: 20 },
-            '1x2': { font: '1', xm: 1, ym: 2, w: 10, h: 24 }, // Narrow & tall for long specs/names!
+            '1x2': { font: '1', xm: 1, ym: 2, w: 10, h: 24 },
             '1':   { font: '1', xm: 1, ym: 1, w: 10, h: 12 }
         };
 
@@ -710,17 +709,13 @@
             return lines;
         }
 
-        // Line 1: Top Specs (<=23 chars uses Font 2; 24..33 chars auto-switches to tall narrow Font 1x2)
         const spH = drawAutoText(safeSp, 12 + topDots, ['2', '1x2', '1']);
-
-        // Line 2: Design Name (<=15 chars Font 4, <=19 chars Font 3, etc.)
         const nmTop = (spH >= 24 ? 40 : 38) + topDots;
         const nmH = drawAutoText(safeNm, nmTop, ['4', '3', '2', '1x2', '1']);
         const bcTop = nmTop + nmH + 6;
 
-        // Line 3: Code-39 Barcode (max 304 dots = 38mm for safe left/right white quiet zone)
         const maxBcW = Math.min(304, safeWidth - 16);
-        const totalChars = safeCd.length + 2; // + '*' start & stop
+        const totalChars = safeCd.length + 2;
         const ratios = [[2, 4], [1, 3], [1, 2]];
         let narrow = 1, wide = 2;
         let bcWidth = totalChars * (7 * narrow + 3 * wide);
@@ -735,7 +730,6 @@
         const bcX = clampX(Math.round(centerX - bcWidth / 2), bcWidth);
         lines.push(`BARCODE ${bcX},${bcTop},"39",${bcH},0,0,${narrow},${wide},"${safeCd}"`);
 
-        // Line 4: Code Text below barcode
         drawAutoText(safeCd, bcTop + bcH + 8, ['2', '1x2', '1']);
 
         return lines;
@@ -746,10 +740,10 @@
         const topDots = Math.round((Number(topMm) || 0) * 8);
         const shiftDots = Math.round((Number(shiftXMm) || 0) * 8);
 
-        // Calibrated safe boundaries inside both stickers (from 203 DPI roll test)
-        const leftMinX = 24 + shiftDots;
-        const leftMaxX = 360 + shiftDots;
-        const leftCenterX = Math.round((leftMinX + leftMaxX) / 2); // 192
+        // Left shifted +14 dots (206 center) so both stickers match dead-center
+        const leftMinX = 38 + shiftDots;
+        const leftMaxX = 374 + shiftDots;
+        const leftCenterX = Math.round((leftMinX + leftMaxX) / 2); // 206
 
         const rightMinX = 418 + shiftDots;
         const rightMaxX = 746 + shiftDots;
