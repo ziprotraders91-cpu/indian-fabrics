@@ -22,6 +22,12 @@
     IF.GW_ITEMS = GW_ITEMS;
 
     IF.openGateway = () => {
+        if (typeof IF.isLoggedIn === 'function' && !IF.isLoggedIn()) {
+            IF.openLogin && IF.openLogin();
+            return;
+        }
+        IF.setAuthUI && IF.setAuthUI(true);
+
         IF.screen = 'gateway';
         IF.focusOrder = [];
         IF.sideBindings = {};
@@ -92,6 +98,14 @@
     // Bootstrap
     (async () => {
         await IFDB.init();
-        IF.openGateway();
+        if (typeof IF.initAuth === 'function') {
+            await IF.initAuth();
+        }
+        if (typeof IF.isLoggedIn === 'function' && !IF.isLoggedIn()) {
+            IF.openLogin();
+        } else {
+            IF.setAuthUI && IF.setAuthUI(true);
+            IF.openGateway();
+        }
     })();
 })();
