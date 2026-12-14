@@ -602,10 +602,10 @@
 
     function buildOutstationPayloadFromRow(worker, row) {
         const items = safeArr(row.gayiItems);
-        const sareeMap = new Map();
+        const karigerMap = new Map();
         items.forEach((it) => {
-            const s = it.saree || 'GENERAL SAREE';
-            sareeMap.set(s, (sareeMap.get(s) || 0) + safeInt(it.qty));
+            const kName = normText(it.karigar || it.maker || it.saree, 'KARKHANA');
+            karigerMap.set(kName, (karigerMap.get(kName) || 0) + safeInt(it.qty));
         });
         return {
             isOutstation: true,
@@ -623,7 +623,7 @@
             transport: row.transport || '-',
             lrNo: row.lrNo || '-',
             designNote: row.designNote || '-',
-            sareeRows: Array.from(sareeMap.entries()).map(([saree, pcs]) => ({ saree, pcs })),
+            sareeRows: Array.from(karigerMap.entries()).map(([kariger, pcs]) => ({ kariger, saree: kariger, pcs })),
             totalPcs: safeInt(row.gayiQty),
             items: items.map((x) => ({
                 maker: x.karigar || '-',
@@ -1256,7 +1256,7 @@
         const rowsHtml = c.sareeRows.map((r, i) => `
             <tr>
                 <td style="width:46px;">${i + 1}</td>
-                <td><strong>${IF.esc(r.saree)}</strong></td>
+                <td><strong>${IF.esc(r.kariger || r.saree)}</strong></td>
                 <td style="text-align:right; font-weight:800; width:110px;">${r.pcs} Pcs</td>
             </tr>`).join('');
 
@@ -1273,7 +1273,7 @@
             .ch-tbl th, .ch-tbl td { border: 1px solid #333; padding: 7px 9px; text-align: left; }
             .ch-tbl th { background: #FAF6F0; color: #5A2E3C; font-size: 11.5px; text-transform: uppercase; font-weight: 800; }
             .tot td { background: #F2ECE4; font-weight: 900; font-size: 13.5px; border-top: 2px solid #333; }
-            .dbox { border: 1.5px dashed #333; padding: 10px 12px; font-size: 12.5px; margin-bottom: 24px; }
+            .dbox { border: 1.5px dashed #333; padding: 10px 12px; font-size: 13px; margin-bottom: 24px; font-weight: 700; }
             .sign { display: flex; justify-content: space-between; margin-top: 42px; font-size: 12px; font-weight: 700; }
         `;
         const html = `
@@ -1306,7 +1306,7 @@
                     <span><strong>L.R. / Bale:</strong> ${IF.esc(c.lrNo)}</span>
                 </div>
                 <table class="ch-tbl">
-                    <thead><tr><th>Sr.</th><th>Saree Name / Quality</th><th style="text-align:right; width:110px;">Pcs</th></tr></thead>
+                    <thead><tr><th>Sr.</th><th>Description of Goods (Kariger)</th><th style="text-align:right; width:110px;">Quantity</th></tr></thead>
                     <tbody>
                         ${rowsHtml}
                         <tr class="tot"><td colspan="2" style="text-align:right;">TOTAL SAREE :</td><td style="text-align:right;">${c.totalPcs} Pcs</td></tr>
