@@ -28,30 +28,80 @@
         repNav: 0
     };
 
+    function parseDiscAmt(raw, baseAmt, qty = 1, perUnit = false) {
+        const str = String(raw ?? '').trim();
+        if (!str || baseAmt <= 0) return 0;
+        const n = IF.num(str.replace(/[%₹rs]/gi, ''));
+        if (n <= 0) return 0;
+        if (str.includes('%')) return Math.min(baseAmt, (baseAmt * n) / 100);
+        const flat = perUnit ? (n * Math.max(1, IF.num(qty))) : n;
+        return Math.min(baseAmt, flat);
+    }
+
+    function calcOrderTotals(items = [], billDiscRaw = '') {
+        let gross = 0;
+        let itemDiscTotal = 0;
+        const unitMap = new Map();
+
+        (items || []).forEach((it) => {
+            const q = IF.num(it.qty);
+            const r = IF.num(it.rate);
+            const u = String(it.unit || 'Pcs').trim() || 'Pcs';
+            unitMap.set(u, (unitMap.get(u) || 0) + q);
+
+            const lineGross = q * r;
+            const lineDisc = parseDiscAmt(it.disc, lineGross, q, true);
+            gross += lineGross;
+            itemDiscTotal += lineDisc;
+        });
+
+        const subTotal = Math.max(0, gross - itemDiscTotal);
+        const billDiscAmt = parseDiscAmt(billDiscRaw, subTotal, 1, false);
+        const netTotal = Math.max(0, subTotal - billDiscAmt);
+        const unitSummary = Array.from(unitMap.entries()).map(([u, q]) => `${q} ${u}`).join(' · ') || '0 Pcs';
+
+        return { gross, itemDiscTotal, subTotal, billDiscAmt, netTotal, unitSummary };
+    }
+
+    function setWideMode(on) {
+        const main = document.getElementById('if-main');
+        if (main) main.classList.toggle('if-ord-wide', Boolean(on));
+    }
+
     function ensureOrderStyles() {
         if (document.getElementById('if-ord-styles')) return;
         const st = document.createElement('style');
         st.id = 'if-ord-styles';
         st.textContent = `
+            #if-main.if-ord-wide { max-width: 99vw; padding: 12px 10px; }
+            #if-main.if-ord-wide .if-card { max-width: 1480px; }
+            #if-main.if-ord-wide .if-body { grid-template-columns: 1fr 250px; gap: 12px; padding: 12px 14px; }
             .if-ord-book { border: 2px solid var(--if-primary); border-radius: 10px; background: #fff; overflow: hidden; }
             .if-ord-hdr { background: var(--if-cream); border-bottom: 2px solid var(--if-primary); padding: 10px 14px; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
-            .if-ord-grid { display: grid; grid-template-columns: 1fr 235px; }
+            .if-ord-grid { display: grid; grid-template-columns: 1fr 205px; }
             .if-ord-main { border-right: 1.5px solid var(--if-primary); display: flex; flex-direction: column; min-width: 0; }
             .if-ord-ms { padding: 7px 10px; border-bottom: 1.5px solid var(--if-primary); display: flex; align-items: center; gap: 8px; background: #fffdfb; }
             .if-ord-ms input { flex: 1; border: none; border-bottom: 1.5px dashed var(--if-primary); border-radius: 0; font-size: 13.5px; font-weight: 800; background: transparent; padding: 4px; }
+            .if-ord-entry { padding: 8px; background: var(--if-cream); border-bottom: 1.5px solid var(--if-primary); display: grid; grid-template-columns: 1.9fr 0.65fr 80px 0.65fr 0.78fr 0.85fr 0.75fr auto; gap: 6px; align-items: end; }
+            .if-ord-entry label { display: block; font-size: 10px; font-weight: 800; color: var(--if-primary); margin-bottom: 2px; }
+            .if-ord-entry input, .if-ord-entry select { width: 100%; padding: 6px 7px; font-size: 12px; }
             .if-ord-tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
             .if-ord-tbl th { background: var(--if-cream); color: var(--if-primary); border-bottom: 1.5px solid var(--if-primary); border-right: 1px solid rgba(176,138,93,0.4); padding: 6px; font-weight: 800; text-align: left; }
             .if-ord-tbl td { border-bottom: 1px solid var(--if-border); border-right: 1px solid var(--if-border); padding: 5px 6px; }
             .if-ord-side { background: #fffdfb; display: flex; flex-direction: column; }
-            .if-ord-box { border-bottom: 1px solid rgba(176,138,93,0.45); padding: 6px 8px; }
+            .if-ord-box { border-bottom: 1px solid rgba(176,138,93,0.45); padding: 5px 8px; }
             .if-ord-box label { display: block; font-size: 10.5px; font-weight: 800; color: var(--if-primary); margin-bottom: 2px; }
             .if-ord-box input { width: 100%; padding: 5px 7px; font-size: 12px; border-radius: 5px; }
             .if-ord-2 { display: grid; grid-template-columns: 1fr 1fr; border-bottom: 1px solid rgba(176,138,93,0.45); }
-            .if-ord-2 > div { padding: 6px 8px; }
+            .if-ord-2 > div { padding: 5px 8px; }
             .if-ord-2 > div:first-child { border-right: 1px solid rgba(176,138,93,0.45); }
             .if-ord-2 label { display: block; font-size: 10.5px; font-weight: 800; color: var(--if-primary); margin-bottom: 2px; }
             .if-ord-2 input { width: 100%; padding: 5px 6px; font-size: 12px; border-radius: 5px; }
-            @media (max-width: 820px) { .if-ord-grid { grid-template-columns: 1fr; } .if-ord-main { border-right: none; border-bottom: 1.5px solid var(--if-primary); } }
+            @media (max-width: 960px) {
+                .if-ord-grid { grid-template-columns: 1fr; }
+                .if-ord-main { border-right: none; border-bottom: 1.5px solid var(--if-primary); }
+                .if-ord-entry { grid-template-columns: repeat(2, 1fr); }
+            }
         `;
         document.head.appendChild(st);
     }
@@ -67,6 +117,7 @@
     function bindEsc() {
         IF.onEsc = () => {
             if (s.view === 'form') {
+                setWideMode(false);
                 if (typeof s.externalBack === 'function') {
                     const cb = s.externalBack;
                     s.externalBack = null;
@@ -79,9 +130,11 @@
                 s.fromRegister = false;
                 render();
             } else if (s.view === 'register') {
+                setWideMode(false);
                 s.view = 'choice';
                 render();
             } else {
+                setWideMode(false);
                 IF.openGateway();
             }
         };
@@ -89,12 +142,8 @@
 
     IF.openOrderForm = async (ordId = '', opts = {}) => {
         ensureOrderStyles();
-        try {
-            await DK().preloadDukan();
-        } catch (err) {
-            console.error('[order:openOrderForm]', err);
-            IF.toast(`⚠️ Data load error: ${err?.message || 'Error'}`);
-        }
+        try { await DK().preloadDukan(); }
+        catch (err) { console.error('[order:openOrderForm]', err); IF.toast(`⚠️ Data load error: ${err?.message || 'Error'}`); }
         IF.screen = 'dk-order';
         IF.onCustomFieldEnter = null;
         s.externalBack = typeof opts.onBack === 'function' ? opts.onBack : null;
@@ -108,7 +157,7 @@
                 s.editOrderId = ord.id;
                 s.selFirmId = ord.firmId || '';
                 s.selPartyId = ord.partyId || '';
-                s.batch = (ord.items || []).map((x) => ({ ...x }));
+                s.batch = (ord.items || []).map((x) => ({ unit: 'Pcs', disc: '', ...x }));
                 render('of-cur-name', ord);
                 return;
             }
@@ -163,6 +212,7 @@
        1. CHOICE MENU
     ======================================================================== */
     function renderChoiceScreen() {
+        setWideMode(false);
         const orders = DK().getSync(DK().KEYS.ORDERS);
         const pendCnt = orders.filter((o) => o.status !== 'Complete').length;
         const compCnt = orders.filter((o) => o.status === 'Complete').length;
@@ -171,7 +221,7 @@
             <div style="background:var(--if-cream); border:1px solid var(--if-gold); border-radius:10px; padding:12px 14px; margin-bottom:14px;">
                 <strong style="font-size:15px; color:var(--if-primary);">📝 Order Form Menu</strong>
                 <div style="font-size:12px; color:var(--if-muted); margin-top:2px;">
-                    Bina stock restriction ke naya Order lein ya Saved Order Register dekhein
+                    Bina stock restriction ke naya Order lein (Set / Bale / Pcs + Discount) ya Saved Order Register dekhein
                 </div>
             </div>
             <button type="button" class="if-choice-btn ${s.choiceIdx === 0 ? 'active' : ''}" onclick="IF.ofOpenChoice(0)">
@@ -212,6 +262,7 @@
        2. ORDER REGISTER
     ======================================================================== */
     function renderRegisterScreen() {
+        setWideMode(false);
         const orders = DK().getSync(DK().KEYS.ORDERS).slice().reverse();
 
         const getFiltered = () => {
@@ -226,9 +277,14 @@
         const showRegSide = (ord) => {
             if (!ord) return IF.renderSide('Order Register', '0', [], false);
             const prog = DK().getOrderProgress(ord);
+            const tot = calcOrderTotals(ord.items, ord.billDisc);
             IF.renderSide(`Order #${ord.no}`, `${IF.fmtDate(ord.date)} · ${ord.status || 'Pending'}`, [
                 { label: `Party: ${ord.partyName}`, meta: `Marka: ${ord.marka || '-'}`, active: true },
-                ...prog.items.map((x) => ({ label: x.name, meta: `Gaya ${x.sent}/${x.ordered} · Baki ${x.baki}` })),
+                ...(ord.billDisc ? [{ label: `Bill Discount: ${ord.billDisc}`, meta: `Net ₹${tot.netTotal.toFixed(0)}` }] : []),
+                ...prog.items.map((x, idx) => {
+                    const u = ord.items?.[idx]?.unit || 'Pcs';
+                    return { label: x.name, meta: `Gaya ${x.sent}/${x.ordered} ${u} · Baki ${x.baki}` };
+                }),
                 ...prog.challans.map((c) => ({
                     label: `🚚 Ch #${c.no} (${IF.fmtDate(c.date)})`,
                     meta: (c.items || []).map((ci) => `${ci.name}:${ci.qty}`).join(', ')
@@ -250,19 +306,19 @@
                     const badge = isDone
                         ? `<span style="background:#dcfce7;color:#15803d;padding:1px 7px;border-radius:999px;font-size:10px;font-weight:800;">Complete</span>`
                         : `<span style="background:#fef2f2;color:#b91c1c;padding:1px 7px;border-radius:999px;font-size:10px;font-weight:800;">Pending</span>`;
-                    const itemsHTML = prog.items.map((x) =>
-                        `<div><strong>${IF.esc(x.name)}</strong>: Ord <b>${x.ordered}</b> | <span style="color:#15803d;">Gaya ${x.sent}</span> | <span style="color:#b91c1c;">Baki ${x.baki}</span></div>`
-                    ).join('');
-                    const chHTML = prog.challans.map((c) =>
-                        `<div style="font-size:11px;color:var(--if-muted);margin-top:2px;">🚚 Ch #${IF.esc(c.no)} (${IF.fmtDate(c.date)})</div>`
-                    ).join('');
+                    const itemsHTML = prog.items.map((x, idx) => {
+                        const u = o.items?.[idx]?.unit || 'Pcs';
+                        const d = o.items?.[idx]?.disc ? ` · Disc ${IF.esc(o.items[idx].disc)}` : '';
+                        return `<div><strong>${IF.esc(x.name)}</strong>: Ord <b>${x.ordered} ${IF.esc(u)}</b> | <span style="color:#15803d;">Gaya ${x.sent}</span> | <span style="color:#b91c1c;">Baki ${x.baki}</span><small>${d}</small></div>`;
+                    }).join('');
+                    const chHTML = prog.challans.map((c) => `<div style="font-size:11px;color:var(--if-muted);margin-top:2px;">🚚 Ch #${IF.esc(c.no)} (${IF.fmtDate(c.date)})</div>`).join('');
                     const escId = IF.esc(o.id);
                     const canChallan = !isDone && typeof IF.loadOrderInChallan === 'function';
 
                     return `
                         <tr class="if-nav-row ${i === s.regNav ? 'active' : ''}" onclick="IF.ofEditFromReg('${escId}')">
                             <td><strong>#${IF.esc(o.no)}</strong><br><small>${IF.fmtDate(o.date)}</small><br>${badge}</td>
-                            <td><strong>${IF.esc(o.partyName)}</strong><br><small>Marka: ${IF.esc(o.marka || '-')} · ${IF.esc(o.agent || '-')}</small></td>
+                            <td><strong>${IF.esc(o.partyName)}</strong><br><small>Marka: ${IF.esc(o.marka || '-')} · ${IF.esc(o.agent || '-')}</small>${o.billDisc ? `<br><small>Bill Disc: <b>${IF.esc(o.billDisc)}</b></small>` : ''}</td>
                             <td>${itemsHTML}${chHTML}</td>
                             <td style="white-space:nowrap; text-align:right;">
                                 <button type="button" class="if-btn" style="padding:3px 7px;font-size:11px;" onclick="event.stopPropagation(); IF.ofEditFromReg('${escId}')">✏️ Edit</button>
@@ -270,8 +326,7 @@
                                 <button type="button" class="if-btn-del" style="padding:3px 7px;font-size:11px;" onclick="event.stopPropagation(); IF.ofDeleteOrder('${escId}')">🗑️ Del</button>
                                 ${canChallan ? `<button type="button" class="if-btn-gold" style="padding:3px 8px;font-size:11px;" onclick="event.stopPropagation(); IF.loadOrderInChallan('${IF.esc(o.partyId)}','${escId}')">Challan →</button>` : ''}
                             </td>
-                        </tr>
-                    `;
+                        </tr>`;
                 }).join('') : `<tr><td colspan="4" style="text-align:center; padding:18px; color:var(--if-muted);">Koi saved order nahi mila</td></tr>`;
             }
             const pgBox = document.getElementById('of-reg-pg');
@@ -286,18 +341,8 @@
         `;
 
         const left = `
-            <div class="if-row">
-                <label>🔍 Universal Search :</label>
-                <input id="of-reg-q" value="${IF.esc(s.regSearch)}" placeholder="Order #, Party, Marka, Design, Agent, Date, Challan #..." autocomplete="off">
-            </div>
-            <div class="table-responsive">
-                <table class="if-tbl">
-                    <thead>
-                        <tr><th>Order # / Status</th><th>Party / Marka</th><th>Items Hisab</th><th style="text-align:right;">Action</th></tr>
-                    </thead>
-                    <tbody id="of-reg-tb"></tbody>
-                </table>
-            </div>
+            <div class="if-row"><label>🔍 Universal Search :</label><input id="of-reg-q" value="${IF.esc(s.regSearch)}" placeholder="Order #, Party, Marka, Design, Agent, Date, Challan #..." autocomplete="off"></div>
+            <div class="table-responsive"><table class="if-tbl"><thead><tr><th>Order # / Status</th><th>Party / Marka</th><th>Items Hisab</th><th style="text-align:right;">Action</th></tr></thead><tbody id="of-reg-tb"></tbody></table></div>
             <div id="of-reg-pg"></div>
             <div class="if-accept" id="if-accept-box"><strong id="if-accept-msg">Delete Order?</strong><div style="display:flex;gap:8px;"><button type="button" class="if-btn-gold" id="if-accept-yes">Yes (Y)</button><button type="button" class="if-btn" id="if-accept-no">No (N)</button></div></div>
         `;
@@ -306,17 +351,12 @@
         drawRows();
 
         const qEl = document.getElementById('of-reg-q');
-        if (qEl) {
-            qEl.addEventListener('input', () => { s.regSearch = qEl.value; s.regPage = 1; s.regNav = 0; drawRows(); });
-            qEl.focus();
-        }
+        if (qEl) { qEl.addEventListener('input', () => { s.regSearch = qEl.value; s.regPage = 1; s.regNav = 0; drawRows(); }); qEl.focus(); }
 
         IF.bindFormControls({
             listNav: {
-                selector: '#of-reg-tb .if-nav-row',
-                searchId: 'of-reg-q',
-                getIdx: () => s.regNav,
-                setIdx: (i) => { s.regNav = i; },
+                selector: '#of-reg-tb .if-nav-row', searchId: 'of-reg-q',
+                getIdx: () => s.regNav, setIdx: (i) => { s.regNav = i; },
                 onHighlight: (i) => showRegSide(IF.paginate(getFiltered(), s.regPage, 25).rows[i]),
                 onEnter: (i) => { const row = IF.paginate(getFiltered(), s.regPage, 25).rows[i]; if (row) IF.ofEditFromReg(row.id); }
             }
@@ -324,7 +364,7 @@
     }
 
     /* ========================================================================
-       3. ORDER FORM (NO STOCK CHECK, BATCH ENTRY)
+       3. WIDE ORDER FORM (SET / BALE / PCS + ITEM & BILL DISCOUNT)
     ======================================================================== */
     function applyFirmToHeader(f) {
         const nameEl = document.getElementById('of-firm');
@@ -341,52 +381,67 @@
         const tb = document.getElementById('of-items-tb');
         const totEl = document.getElementById('of-batch-tot');
         if (!tb) return;
-        const totPcs = s.batch.reduce((a, b) => a + IF.num(b.qty), 0);
-        if (totEl) totEl.textContent = `Total: ${s.batch.length} Designs · ${totPcs} Pcs`;
 
-        tb.innerHTML = s.batch.length ? s.batch.map((r, i) => `
-            <tr>
-                <td style="text-align:center;">${i + 1}</td>
-                <td><strong>${IF.esc(r.name)}</strong></td>
-                <td><strong>${r.qty}</strong></td>
-                <td>${r.rate}</td>
-                <td>${IF.esc(r.fold)}</td>
-                <td>${IF.esc(r.cancel)}</td>
-                <td style="text-align:center;"><button type="button" class="if-btn-del" style="padding:2px 6px;" onclick="IF.ofDelRow(${i})">✕</button></td>
-            </tr>
-        `).join('') : `<tr><td colspan="7" style="text-align:center; padding:12px; color:var(--if-muted);">Item likhein/chunein → Qnty → Rate → Fold → Cancel (Enter se add hoga)</td></tr>`;
+        const billDiscRaw = document.getElementById('of-disc')?.value || '';
+        const tot = calcOrderTotals(s.batch, billDiscRaw);
+        const amtTxt = tot.gross > 0
+            ? ` · Net ₹${tot.netTotal.toFixed(0)}${(tot.itemDiscTotal + tot.billDiscAmt) > 0 ? ` (Disc ₹${(tot.itemDiscTotal + tot.billDiscAmt).toFixed(0)})` : ''}`
+            : (billDiscRaw ? ` · Bill Disc: ${billDiscRaw}` : '');
+        if (totEl) totEl.textContent = `Total: ${s.batch.length} Designs · ${tot.unitSummary}${amtTxt}`;
+
+        tb.innerHTML = s.batch.length ? s.batch.map((r, i) => {
+            const unit = r.unit || 'Pcs';
+            const lineGross = IF.num(r.qty) * IF.num(r.rate);
+            const lineNet = Math.max(0, lineGross - parseDiscAmt(r.disc, lineGross, r.qty, true));
+            return `
+                <tr>
+                    <td style="text-align:center;">${i + 1}</td>
+                    <td><strong>${IF.esc(r.name)}</strong></td>
+                    <td><strong>${r.qty} ${IF.esc(unit)}</strong></td>
+                    <td>${r.rate}${lineNet > 0 ? `<br><small style="color:var(--if-muted);">₹${lineNet.toFixed(0)}</small>` : ''}</td>
+                    <td>${IF.esc(r.disc || '-')}</td>
+                    <td>${IF.esc(r.fold)}</td>
+                    <td>${IF.esc(r.cancel)}</td>
+                    <td style="text-align:center;"><button type="button" class="if-btn-del" style="padding:2px 6px;" onclick="IF.ofDelRow(${i})">✕</button></td>
+                </tr>`;
+        }).join('') : `<tr><td colspan="8" style="text-align:center; padding:12px; color:var(--if-muted);">Item → Qnty → Unit (Pcs/Set/Bale) → Rate → Disc → Fold → Cancel (Enter se add hoga)</td></tr>`;
     }
 
     IF.ofAddBatchItem = () => {
         const nmEl = document.getElementById('of-cur-name');
         const qtEl = document.getElementById('of-cur-qty');
+        const unEl = document.getElementById('of-cur-unit');
         const rtEl = document.getElementById('of-cur-rate');
+        const dsEl = document.getElementById('of-cur-disc');
         const flEl = document.getElementById('of-cur-fold');
         const cnEl = document.getElementById('of-cur-cancel');
 
         const name = DK().norm(nmEl?.value || '');
         const qty = Math.round(IF.num(qtEl?.value));
+        const unit = String(unEl?.value || 'Pcs').trim() || 'Pcs';
         if (!name) { IF.toast('⚠️ Item / Design naam bharein!'); return IF.focusField('of-cur-name'); }
-        if (qty <= 0) { IF.toast('⚠️ Qnty (Pcs > 0) bharein!'); return IF.focusField('of-cur-qty'); }
+        if (qty <= 0) { IF.toast('⚠️ Qnty (> 0) bharein!'); return IF.focusField('of-cur-qty'); }
 
+        const discVal = (dsEl?.value || '').trim();
         const foldVal = (flEl?.value || 'Box Fold').trim();
         const cancelVal = (cnEl?.value || '-').trim();
-        const existing = s.batch.findIndex((b) => b.name === name && b.fold === foldVal && b.cancel === cancelVal);
+        const existing = s.batch.findIndex((b) => b.name === name && (b.unit || 'Pcs') === unit && b.fold === foldVal && b.cancel === cancelVal && (b.disc || '') === discVal);
         if (existing >= 0) {
             s.batch[existing].qty = IF.num(s.batch[existing].qty) + qty;
             if (IF.num(rtEl?.value) > 0) s.batch[existing].rate = IF.num(rtEl?.value);
         } else {
-            s.batch.push({ name, qty, rate: Math.max(0, IF.num(rtEl?.value)), fold: foldVal, cancel: cancelVal });
+            s.batch.push({ name, qty, unit, rate: Math.max(0, IF.num(rtEl?.value)), disc: discVal, fold: foldVal, cancel: cancelVal });
         }
 
         nmEl.value = '';
         qtEl.value = '';
         rtEl.value = '';
+        dsEl.value = '';
         flEl.value = document.getElementById('of-fold')?.value || 'Box Fold';
         cnEl.value = '-';
 
         renderBatchTable();
-        IF.toast(`✅ Added: ${name} (${qty} Pc) — Agla item daalein ya [Ctrl+Enter]`);
+        IF.toast(`✅ Added: ${name} (${qty} ${unit}) — Agla item daalein ya [Ctrl+Enter]`);
         IF.focusField('of-cur-name');
     };
 
@@ -401,7 +456,7 @@
         const nextNo = ord ? ord.no : getNextOrderNo();
 
         const headL = `
-            <h2>Order Form (${ord ? `Edit #${IF.esc(ord.no)}` : 'Batch Mode'})</h2>
+            <h2>Order Form (${ord ? `Edit #${IF.esc(ord.no)}` : 'Wide Batch Mode'})</h2>
             <button type="button" class="if-tab" onclick="IF.ofOpenChoice(1)">📋 Order Register (${orders.length})</button>
             <button type="button" class="if-btn" onclick="IF.ofBackToChoice()">← Menu</button>
         `;
@@ -436,23 +491,25 @@
                             </div>
                         </div>
 
-                        <div style="padding:8px;background:var(--if-cream);border-bottom:1.5px solid var(--if-primary);display:grid;grid-template-columns:1.7fr 0.65fr 0.7fr 0.85fr 0.85fr auto;gap:5px;align-items:end;">
-                            <div><label style="font-size:10px;font-weight:800;color:var(--if-primary);">Item / Design</label><input id="of-cur-name" placeholder="Design..." style="width:100%;padding:6px;" autocomplete="off"></div>
-                            <div><label style="font-size:10px;font-weight:800;color:var(--if-primary);">Qnty</label><input id="of-cur-qty" type="number" min="1" placeholder="0" style="width:100%;padding:6px;"></div>
-                            <div><label style="font-size:10px;font-weight:800;color:var(--if-primary);">Rate</label><input id="of-cur-rate" type="number" min="0" placeholder="0" style="width:100%;padding:6px;"></div>
-                            <div><label style="font-size:10px;font-weight:800;color:var(--if-primary);">Fold</label><input id="of-cur-fold" value="${IF.esc(ord?.fold || 'Box Fold')}" style="width:100%;padding:6px;"></div>
-                            <div><label style="font-size:10px;font-weight:800;color:var(--if-primary);">Cancel</label><input id="of-cur-cancel" value="-" style="width:100%;padding:6px;"></div>
-                            <button type="button" id="of-add-btn" class="if-btn-gold" style="padding:7px 10px;font-size:11.5px;" onclick="IF.ofAddBatchItem()">+ Add</button>
+                        <div class="if-ord-entry">
+                            <div><label>Item / Design</label><input id="of-cur-name" placeholder="Design..." autocomplete="off"></div>
+                            <div><label>Qnty</label><input id="of-cur-qty" type="number" min="1" placeholder="0"></div>
+                            <div><label>Unit</label><select id="of-cur-unit"><option value="Pcs">Pcs</option><option value="Set">Set</option><option value="Bale">Bale</option></select></div>
+                            <div><label>Rate</label><input id="of-cur-rate" type="number" min="0" placeholder="0"></div>
+                            <div><label>Disc (% / ₹)</label><input id="of-cur-disc" placeholder="5% / 20" autocomplete="off"></div>
+                            <div><label>Fold</label><input id="of-cur-fold" value="${IF.esc(ord?.fold || 'Box Fold')}"></div>
+                            <div><label>Cancel</label><input id="of-cur-cancel" value="-"></div>
+                            <button type="button" id="of-add-btn" class="if-btn-gold" style="padding:7px 11px;font-size:11.5px;white-space:nowrap;" onclick="IF.ofAddBatchItem()">+ Add</button>
                         </div>
 
-                        <div style="max-height:220px;overflow-y:auto;">
+                        <div style="max-height:240px;overflow-y:auto;">
                             <table class="if-ord-tbl">
-                                <thead><tr><th style="width:36px;">S.No</th><th>Particulars</th><th style="width:55px;">Qnty</th><th style="width:60px;">Rate</th><th style="width:76px;">Fold</th><th style="width:76px;">Cancel</th><th style="width:36px;">Del</th></tr></thead>
+                                <thead><tr><th style="width:36px;">S.No</th><th>Particulars</th><th style="width:88px;">Qnty</th><th style="width:72px;">Rate</th><th style="width:65px;">Disc</th><th style="width:76px;">Fold</th><th style="width:68px;">Cancel</th><th style="width:36px;">Del</th></tr></thead>
                                 <tbody id="of-items-tb"></tbody>
                             </table>
                         </div>
 
-                        <div style="margin-top:auto;padding:7px 10px;border-top:1.5px solid var(--if-primary);background:var(--if-cream);display:flex;justify-content:space-between;font-size:11.5px;color:var(--if-primary);">
+                        <div style="margin-top:auto;padding:7px 10px;border-top:1.5px solid var(--if-primary);background:var(--if-cream);display:flex;justify-content:space-between;font-size:11.5px;color:var(--if-primary);flex-wrap:wrap;gap:6px;">
                             <strong id="of-batch-tot">Total: 0 Designs · 0 Pcs</strong>
                             <strong id="of-firm-for">For: ${IF.esc(ord?.firmName || fObj.name || '-')}</strong>
                         </div>
@@ -469,6 +526,7 @@
                         <div class="if-ord-box"><label>Agent Name</label><input id="of-agent" value="${IF.esc(ord?.agent || '')}" placeholder="Agent Name"></div>
                         <div class="if-ord-box"><label>Box / Paper / No Box</label><input id="of-pack" value="${IF.esc(ord?.pack || 'Box')}" autocomplete="off"></div>
                         <div class="if-ord-box"><label>Fold</label><input id="of-fold" value="${IF.esc(ord?.fold || 'Box Fold')}" autocomplete="off"></div>
+                        <div class="if-ord-box"><label>Bill Disc (% / ₹)</label><input id="of-disc" value="${IF.esc(ord?.billDisc || '')}" placeholder="e.g. 5% or 500" oninput="IF.ofRefreshTotals()"></div>
                         <div class="if-ord-box" style="border-bottom:none;"><label>Remarks</label><input id="of-rem" value="${IF.esc(ord?.remarks || '')}" placeholder="Enter = Save"></div>
                     </div>
                 </div>
@@ -477,7 +535,7 @@
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:10px;flex-wrap:wrap;">
                 <div style="display:flex;gap:8px;align-items:center;">
                     ${ord ? `<button type="button" class="if-btn-del" onclick="IF.ofDeleteOrder('${IF.esc(ord.id)}')">🗑️ Delete Order</button>` : ''}
-                    <small style="color:var(--if-muted);font-weight:700;">[Ctrl + Enter] se GST/Remarks ya Save par jayein</small>
+                    <small style="color:var(--if-muted);font-weight:700;">Disc tip: % lagayein (5%) ya seedha ₹ likhein (20 / 500)</small>
                 </div>
                 <div style="display:flex;gap:8px;">
                     <button type="button" class="if-btn" onclick="IF.ofPrintBook()">🖨️ Print A4 Form</button>
@@ -495,21 +553,21 @@
             </div>
         `;
 
+        IF.ofRefreshTotals = () => renderBatchTable();
+
         IF.renderShell(headL, left, '[Enter] Agla Box · [Shift+Enter] Pichhla · [Ctrl+Enter] Save · [Esc] Back');
+        setWideMode(true);
         renderBatchTable();
 
-        const batchIds = ['of-cur-name', 'of-cur-qty', 'of-cur-rate', 'of-cur-fold', 'of-cur-cancel'];
+        const batchIds = ['of-cur-name', 'of-cur-qty', 'of-cur-unit', 'of-cur-rate', 'of-cur-disc', 'of-cur-fold', 'of-cur-cancel'];
         const focusOrder = [
             'of-firm', 'of-party', 'of-party-addr', 'of-party-mob',
             ...batchIds,
-            'of-no', 'of-date', 'of-tin', 'of-marka', 'of-tr', 'of-agent', 'of-pack', 'of-fold', 'of-rem'
+            'of-no', 'of-date', 'of-tin', 'of-marka', 'of-tr', 'of-agent', 'of-pack', 'of-fold', 'of-disc', 'of-rem'
         ];
 
         IF.onCustomFieldEnter = (id) => {
-            if (id === 'of-cur-cancel') {
-                IF.ofAddBatchItem();
-                return true;
-            }
+            if (id === 'of-cur-cancel') { IF.ofAddBatchItem(); return true; }
             return false;
         };
 
@@ -547,9 +605,7 @@
                     getItems: (q) => designOpts.filter((d) => !q || `${d.design} ${d.kariger}`.toLowerCase().includes(q.toLowerCase()))
                         .slice(0, 60).map((d) => ({ label: d.design, meta: `${d.finishedQty} Pc Fin${d.kariger ? ` · ${d.kariger}` : ''}` })),
                     onPick: (it) => { document.getElementById('of-cur-name').value = it.label; IF.focusField('of-cur-qty'); },
-                    onEmptyEnter: () => {
-                        if (s.batch.length) IF.focusField('of-no');
-                    }
+                    onEmptyEnter: () => { if (s.batch.length) IF.focusField('of-no'); }
                 },
                 'of-pack': {
                     title: 'Packing Type',
@@ -559,23 +615,20 @@
                 'of-fold': {
                     title: 'Fold Type',
                     getItems: (q) => ['Box Fold', 'Book Fold', 'Patti Fold', 'Roll Fold'].filter((x) => !q || x.toLowerCase().includes(q.toLowerCase())).map((x) => ({ label: x, meta: 'Fold' })),
-                    onPick: (it) => { document.getElementById('of-fold').value = it.label; IF.focusField('of-rem'); }
+                    onPick: (it) => { document.getElementById('of-fold').value = it.label; IF.focusField('of-disc'); }
                 }
             },
             defaultSide: () => IF.renderSide('Batch Summary', `${s.batch.length} Items`, s.batch.map((r) => ({
-                label: r.name, meta: `${r.qty} Pc · ₹${r.rate}`
+                label: r.name, meta: `${r.qty} ${r.unit || 'Pcs'} · ₹${r.rate}${r.disc ? ` (-${r.disc})` : ''}`
             })), false),
             onFinishForm: () => {
                 const curId = document.activeElement?.id || '';
                 if (batchIds.includes(curId)) {
                     if (!s.batch.length) { IF.toast('⚠️ Kam se kam 1 item +Add karein!'); return IF.focusField('of-cur-name'); }
                     const noEl = document.getElementById('of-no');
-                    if (noEl && !noEl.value.trim()) {
-                        IF.toast('➡️ Order No. bharein');
-                        return IF.focusField('of-no');
-                    }
+                    if (noEl && !noEl.value.trim()) { IF.toast('➡️ Order No. bharein'); return IF.focusField('of-no'); }
                     IF.focusField('of-tin');
-                    IF.toast('➡️ GST / Marka / Transport check karke [Ctrl+Enter] se Save karein');
+                    IF.toast('➡️ GST / Marka / Disc check karke [Ctrl+Enter] se Save karein');
                 } else {
                     IF.ofAskSave();
                 }
@@ -645,13 +698,10 @@
             }
 
             const rec = {
-                id: ordId,
-                no: ordNo,
-                date: ordDate,
+                id: ordId, no: ordNo, date: ordDate,
                 firmId: s.selFirmId,
                 firmName: DK().norm(document.getElementById('of-firm')?.value || ''),
-                partyId: finalPartyId,
-                partyName: partyTxt,
+                partyId: finalPartyId, partyName: partyTxt,
                 partyAddress: document.getElementById('of-party-addr')?.value || '',
                 partyMob: document.getElementById('of-party-mob')?.value || '',
                 gst: document.getElementById('of-tin')?.value || '',
@@ -660,18 +710,16 @@
                 agent: document.getElementById('of-agent')?.value || '',
                 pack: document.getElementById('of-pack')?.value || 'Box',
                 fold: document.getElementById('of-fold')?.value || 'Box Fold',
+                billDisc: (document.getElementById('of-disc')?.value || '').trim(),
                 remarks: document.getElementById('of-rem')?.value || '',
                 status: finalStatus,
                 items: s.batch.map((r) => ({ ...r }))
             };
 
             if (isActualEdit) {
-                const idx = orders.findIndex((o) => o.id === s.editOrderId);
-                orders[idx] = rec;
+                orders[orders.findIndex((o) => o.id === s.editOrderId)] = rec;
                 await DK().setAsync(DK().KEYS.ORDERS, orders);
-                if (DK().getSync(DK().KEYS.CHALLANS).some((c) => c.orderId === ordId)) {
-                    await DK().syncOrderStatus(rec.id);
-                }
+                if (DK().getSync(DK().KEYS.CHALLANS).some((c) => c.orderId === ordId)) await DK().syncOrderStatus(rec.id);
                 IF.toast(`✅ Order #${ordNo} Update Ho Gaya!`);
             } else {
                 orders.push(rec);
@@ -679,29 +727,19 @@
                 IF.toast(`✅ Order #${ordNo} (${s.batch.length} items) Save Ho Gaya!`);
             }
 
-            s.editOrderId = '';
-            s.selFirmId = '';
-            s.selPartyId = '';
-            s.batch = [];
-
+            s.editOrderId = ''; s.selFirmId = ''; s.selPartyId = ''; s.batch = [];
             if (typeof s.externalBack === 'function') {
-                const cb = s.externalBack;
-                s.externalBack = null;
-                cb();
+                setWideMode(false);
+                const cb = s.externalBack; s.externalBack = null; cb();
             } else if (s.fromRegister) {
-                s.fromRegister = false;
-                s.view = 'register';
-                render();
+                s.fromRegister = false; s.view = 'register'; render();
             } else {
-                s.view = 'form';
-                render('of-firm', null);
+                s.view = 'form'; render('of-firm', null);
             }
         } catch (err) {
             console.error('[order:save]', err);
             IF.toast(`❌ Save fail: ${err?.message || 'Error'}`);
-        } finally {
-            s.isSaving = false;
-        }
+        } finally { s.isSaving = false; }
     };
 
     IF.ofDeleteOrder = (ordId) => {
@@ -723,35 +761,29 @@
                 s.batch = [];
                 IF.toast(`🗑️ Order #${target.no} Delete Ho Gaya!`);
                 if (typeof s.externalBack === 'function') {
-                    const cb = s.externalBack;
-                    s.externalBack = null;
-                    cb();
+                    setWideMode(false);
+                    const cb = s.externalBack; s.externalBack = null; cb();
                 } else {
-                    s.view = 'register';
-                    s.fromRegister = false;
-                    render();
+                    s.view = 'register'; s.fromRegister = false; render();
                 }
-            } catch (err) {
-                console.error('[order:delete]', err);
-                IF.toast(`❌ Delete fail: ${err?.message || 'Error'}`);
-            } finally {
-                s.isDeleting = false;
-            }
+            } catch (err) { IF.toast(`❌ Delete fail: ${err?.message || 'Error'}`); }
+            finally { s.isDeleting = false; }
         }, null, msg);
     };
 
     function buildOrderA4HTML(data) {
         const fObj = DK().getSync(DK().KEYS.FIRMS).find((x) => x.id === data.firmId || DK().norm(x.name) === DK().norm(data.firmName)) || {};
-        const totPcs = (data.items || []).reduce((a, b) => a + IF.num(b.qty), 0);
+        const tot = calcOrderTotals(data.items || [], data.billDisc);
+        const showAmt = tot.gross > 0;
         return `<html><head><title>Order #${IF.esc(data.no || '-')}</title><style>
             @page { size: A4 portrait; margin: 10mm; }
             body { font-family: Inter, Arial, sans-serif; margin: 0; color: #111; }
             .bk { border: 2px solid #5A2E3C; }
             .hd { background: #FAF6F0; border-bottom: 2px solid #5A2E3C; padding: 12px 14px; display: flex; justify-content: space-between; align-items: flex-start; }
-            .gr { display: grid; grid-template-columns: 1fr 235px; }
+            .gr { display: grid; grid-template-columns: 1fr 220px; }
             .mn { border-right: 1.5px solid #5A2E3C; display: flex; flex-direction: column; }
             table { width: 100%; border-collapse: collapse; }
-            th, td { border: 1px solid #d9b86c; padding: 6px 7px; font-size: 12px; text-align: left; }
+            th, td { border: 1px solid #d9b86c; padding: 6px 7px; font-size: 11.5px; text-align: left; }
             th { background: #FAF6F0; color: #5A2E3C; font-weight: 800; }
             .sb { border-bottom: 1px solid #d9b86c; padding: 7px 10px; font-size: 12px; line-height: 1.45; }
         </style></head><body>
@@ -770,9 +802,17 @@
                     <div class="mn">
                         <div class="sb"><b>M/s.:</b> ${IF.esc(data.partyName || '-')}<br><small>${IF.esc(data.partyAddress || '-')} | Mob: ${IF.esc(data.partyMob || '-')}</small></div>
                         <table>
-                            <thead><tr><th style="width:42px;">S.No</th><th>Particulars</th><th style="width:65px;">Qnty</th><th style="width:70px;">Rate</th><th style="width:88px;">Fold</th><th style="width:82px;">Cancel</th></tr></thead>
-                            <tbody>${(data.items || []).map((r, i) => `<tr><td>${i + 1}</td><td><b>${IF.esc(r.name)}</b></td><td><b>${r.qty}</b></td><td>${r.rate}</td><td>${IF.esc(r.fold)}</td><td>${IF.esc(r.cancel)}</td></tr>`).join('')}</tbody>
-                            <tfoot><tr><th colspan="2">TOTAL (${(data.items || []).length} Items)</th><th>${totPcs} Pcs</th><th colspan="3"></th></tr></tfoot>
+                            <thead><tr><th style="width:36px;">S.No</th><th>Particulars</th><th style="width:74px;">Qnty</th><th style="width:55px;">Rate</th><th style="width:55px;">Disc</th><th style="width:72px;">Fold</th><th style="width:62px;">Cancel</th>${showAmt ? '<th style="width:70px;text-align:right;">Amt</th>' : ''}</tr></thead>
+                            <tbody>${(data.items || []).map((r, i) => {
+                                const lg = IF.num(r.qty) * IF.num(r.rate);
+                                const ln = Math.max(0, lg - parseDiscAmt(r.disc, lg, r.qty, true));
+                                return `<tr><td>${i + 1}</td><td><b>${IF.esc(r.name)}</b></td><td><b>${r.qty} ${IF.esc(r.unit || 'Pcs')}</b></td><td>${r.rate}</td><td>${IF.esc(r.disc || '-')}</td><td>${IF.esc(r.fold)}</td><td>${IF.esc(r.cancel)}</td>${showAmt ? `<td style="text-align:right;">₹${ln.toFixed(0)}</td>` : ''}</tr>`;
+                            }).join('')}</tbody>
+                            <tfoot>
+                                <tr><th colspan="2">TOTAL (${(data.items || []).length} Items)</th><th colspan="${showAmt ? 5 : 5}">${IF.esc(tot.unitSummary)}</th>${showAmt ? `<th style="text-align:right;">₹${tot.subTotal.toFixed(0)}</th>` : ''}</tr>
+                                ${data.billDisc ? `<tr><th colspan="${showAmt ? 7 : 6}" style="text-align:right;">Less Bill Discount (${IF.esc(data.billDisc)}):</th>${showAmt ? `<th style="text-align:right;">- ₹${tot.billDiscAmt.toFixed(0)}</th>` : ''}</tr>` : ''}
+                                ${showAmt && data.billDisc ? `<tr><th colspan="7" style="text-align:right;">NET ORDER AMOUNT:</th><th style="text-align:right;">₹${tot.netTotal.toFixed(0)}</th></tr>` : ''}
+                            </tfoot>
                         </table>
                     </div>
                     <div>
@@ -782,6 +822,7 @@
                         <div class="sb"><b>Transport:</b> ${IF.esc(data.transport || '-')}</div>
                         <div class="sb"><b>Agent:</b> ${IF.esc(data.agent || '-')}</div>
                         <div class="sb"><b>Pack:</b> ${IF.esc(data.pack || '-')} &nbsp;|&nbsp; <b>Fold:</b> ${IF.esc(data.fold || '-')}</div>
+                        ${data.billDisc ? `<div class="sb"><b>Bill Disc:</b> ${IF.esc(data.billDisc)}</div>` : ''}
                         <div class="sb" style="border-bottom:none;"><b>Remarks:</b> ${IF.esc(data.remarks || '-')}</div>
                     </div>
                 </div>
@@ -797,10 +838,7 @@
             w.document.open();
             w.document.write(html);
             w.document.close();
-        } catch (err) {
-            console.error('[order:print]', err);
-            IF.toast(`⚠️ Print error: ${err?.message || 'Blocked'}`);
-        }
+        } catch (err) { IF.toast(`⚠️ Print error: ${err?.message || 'Blocked'}`); }
     }
 
     IF.ofPrintBook = () => {
@@ -819,6 +857,7 @@
             agent: document.getElementById('of-agent')?.value,
             pack: document.getElementById('of-pack')?.value,
             fold: document.getElementById('of-fold')?.value,
+            billDisc: (document.getElementById('of-disc')?.value || '').trim(),
             remarks: document.getElementById('of-rem')?.value,
             items: s.batch
         });
@@ -836,12 +875,9 @@
     ======================================================================== */
     IF.openAllOrders = async (status = 'Pending', onBack = null) => {
         ensureOrderStyles();
-        try {
-            await DK().preloadDukan();
-        } catch (err) {
-            console.error('[order:openAllOrders]', err);
-            IF.toast(`⚠️ Data load error: ${err?.message || 'Error'}`);
-        }
+        setWideMode(false);
+        try { await DK().preloadDukan(); }
+        catch (err) { IF.toast(`⚠️ Data load error: ${err?.message || 'Error'}`); }
         s.repStatus = status;
         s.repStep = 'parties';
         s.repPartyId = '';
@@ -856,6 +892,7 @@
     window.dkRepPage = (p) => { s.repPage = p; s.repNav = 0; renderReport(); };
 
     function renderReport() {
+        setWideMode(false);
         IF.screen = 'dk-all-orders';
         IF.onCustomFieldEnter = null;
         IF.onEsc = () => {
@@ -896,8 +933,7 @@
                             <td><strong>${IF.esc(p.name)}</strong></td>
                             <td>${IF.esc(p.city || '-')}</td>
                             <td style="text-align:right;"><strong>${p.count} ${s.repStatus}</strong></td>
-                        </tr>
-                    `).join('') : `<tr><td colspan="3" style="text-align:center; padding:16px; color:var(--if-muted);">Koi ${s.repStatus} party nahi</td></tr>`;
+                        </tr>`).join('') : `<tr><td colspan="3" style="text-align:center; padding:16px; color:var(--if-muted);">Koi ${s.repStatus} party nahi</td></tr>`;
                 }
                 const pgBox = document.getElementById('rep-pg');
                 if (pgBox) pgBox.innerHTML = IF.pagerHTML(pg, 'dkRepPage');
@@ -907,7 +943,6 @@
             };
 
             IF.repOpenParty = (pid) => { s.repPartyId = pid; s.repStep = 'orders'; s.repOrdSearch = ''; s.repPage = 1; s.repNav = 0; renderReport(); };
-
             IF.renderShell(`<h2>${s.repStatus} Orders — Party List</h2>`, `
                 <div class="if-row"><label>🔍 Search Party :</label><input id="rep-q" value="${IF.esc(s.repSearch)}" placeholder="Party, Marka, Design, Date..." autocomplete="off"></div>
                 <div class="table-responsive"><table class="if-tbl"><thead><tr><th>Party Name</th><th>City</th><th style="text-align:right;">Orders</th></tr></thead><tbody id="rep-ptb"></tbody></table></div>
@@ -918,13 +953,7 @@
             const qEl = document.getElementById('rep-q');
             if (qEl) { qEl.addEventListener('input', () => { s.repSearch = qEl.value; s.repPage = 1; s.repNav = 0; drawRows(); }); qEl.focus(); }
             IF.bindFormControls({
-                listNav: {
-                    selector: '#rep-ptb .if-nav-row',
-                    searchId: 'rep-q',
-                    getIdx: () => s.repNav,
-                    setIdx: (i) => { s.repNav = i; },
-                    onEnter: (i) => { const row = IF.paginate(getPList(), s.repPage, 25).rows[i]; if (row) IF.repOpenParty(row.id); }
-                }
+                listNav: { selector: '#rep-ptb .if-nav-row', searchId: 'rep-q', getIdx: () => s.repNav, setIdx: (i) => { s.repNav = i; }, onEnter: (i) => { const row = IF.paginate(getPList(), s.repPage, 25).rows[i]; if (row) IF.repOpenParty(row.id); } }
             });
             return;
         }
@@ -940,7 +969,7 @@
             if (!ord) return IF.renderSide(pName, '0', [], false);
             const prog = DK().getOrderProgress(ord);
             IF.renderSide(`Order #${ord.no}`, `Marka: ${ord.marka || '-'}`, [
-                ...prog.items.map((x) => ({ label: x.name, meta: `Gaya ${x.sent}/${x.ordered} · Baki ${x.baki}` })),
+                ...prog.items.map((x, idx) => ({ label: x.name, meta: `Gaya ${x.sent}/${x.ordered} ${ord.items?.[idx]?.unit || 'Pcs'} · Baki ${x.baki}` })),
                 ...prog.challans.map((c) => ({ label: `🚚 Ch #${c.no} (${IF.fmtDate(c.date)})`, meta: (c.items || []).map((ci) => `${ci.name}:${ci.qty}`).join(', ') }))
             ], false);
         };
@@ -953,7 +982,7 @@
             if (tb) {
                 tb.innerHTML = pg.rows.length ? pg.rows.map((o, i) => {
                     const prog = DK().getOrderProgress(o);
-                    const detail = prog.items.map((x) => `<div><strong>${IF.esc(x.name)}</strong>: Ord <b>${x.ordered}</b> | <span style="color:#15803d;">Gaya ${x.sent}</span> | <span style="color:#b91c1c;">Baki ${x.baki}</span></div>`).join('');
+                    const detail = prog.items.map((x, idx) => `<div><strong>${IF.esc(x.name)}</strong>: Ord <b>${x.ordered} ${IF.esc(o.items?.[idx]?.unit || 'Pcs')}</b> | <span style="color:#15803d;">Gaya ${x.sent}</span> | <span style="color:#b91c1c;">Baki ${x.baki}</span></div>`).join('');
                     const chHTML = prog.challans.map((c) => `<div style="font-size:11px;color:var(--if-muted);">🚚 Ch #${IF.esc(c.no)} (${IF.fmtDate(c.date)})</div>`).join('');
                     const canCh = s.repStatus === 'Pending' && typeof IF.loadOrderInChallan === 'function';
                     return `
@@ -966,8 +995,7 @@
                                 <button type="button" class="if-btn" style="padding:3px 7px;font-size:11px;" onclick="event.stopPropagation(); IF.ofPrintSaved('${o.id}')">🖨️</button>
                                 ${canCh ? `<button type="button" class="if-btn-gold" style="padding:3px 8px;font-size:11px;" onclick="event.stopPropagation(); IF.loadOrderInChallan('${IF.esc(o.partyId)}','${o.id}')">Challan →</button>` : ''}
                             </td>
-                        </tr>
-                    `;
+                        </tr>`;
                 }).join('') : `<tr><td colspan="4" style="text-align:center; padding:16px; color:var(--if-muted);">Koi order nahi mila</td></tr>`;
             }
             const pgBox = document.getElementById('rep-ord-pg');
@@ -992,14 +1020,7 @@
         const oq = document.getElementById('rep-ord-q');
         if (oq) { oq.addEventListener('input', () => { s.repOrdSearch = oq.value; s.repPage = 1; s.repNav = 0; drawOrdRows(); }); oq.focus(); }
         IF.bindFormControls({
-            listNav: {
-                selector: '#rep-tb .if-nav-row',
-                searchId: 'rep-ord-q',
-                getIdx: () => s.repNav,
-                setIdx: (i) => { s.repNav = i; },
-                onHighlight: (i) => showSide(IF.paginate(getFltOrd(), s.repPage, 25).rows[i]),
-                onEnter: (i) => IF.repPick(i)
-            }
+            listNav: { selector: '#rep-tb .if-nav-row', searchId: 'rep-ord-q', getIdx: () => s.repNav, setIdx: (i) => { s.repNav = i; }, onHighlight: (i) => showSide(IF.paginate(getFltOrd(), s.repPage, 25).rows[i]), onEnter: (i) => IF.repPick(i) }
         });
     }
 })();
