@@ -69,10 +69,8 @@
     }
 
     function ensureOrderStyles() {
-        if (document.getElementById('if-ord-styles')) return;
-        const st = document.createElement('style');
-        st.id = 'if-ord-styles';
-        st.textContent = `
+        const existing = document.getElementById('if-ord-styles');
+        const cssText = `
             #if-main.if-ord-wide { max-width: 99vw; padding: 12px 10px; }
             #if-main.if-ord-wide .if-card { max-width: 1480px; }
             #if-main.if-ord-wide .if-body { grid-template-columns: 1fr 250px; gap: 12px; padding: 12px 14px; }
@@ -82,7 +80,7 @@
             .if-ord-main { border-right: 1.5px solid var(--if-primary); display: flex; flex-direction: column; min-width: 0; }
             .if-ord-ms { padding: 7px 10px; border-bottom: 1.5px solid var(--if-primary); display: flex; align-items: center; gap: 8px; background: #fffdfb; }
             .if-ord-ms input { flex: 1; border: none; border-bottom: 1.5px dashed var(--if-primary); border-radius: 0; font-size: 13.5px; font-weight: 800; background: transparent; padding: 4px; }
-            .if-ord-entry { padding: 8px; background: var(--if-cream); border-bottom: 1.5px solid var(--if-primary); display: grid; grid-template-columns: 1.9fr 0.65fr 80px 0.65fr 0.78fr 0.85fr 0.75fr auto; gap: 6px; align-items: end; }
+            .if-ord-entry { padding: 8px; background: var(--if-cream); border-bottom: 1.5px solid var(--if-primary); display: grid; grid-template-columns: 1.25fr 0.52fr 74px 0.55fr 0.65fr 0.72fr 1.45fr auto; gap: 6px; align-items: end; }
             .if-ord-entry label { display: block; font-size: 10px; font-weight: 800; color: var(--if-primary); margin-bottom: 2px; }
             .if-ord-entry input, .if-ord-entry select { width: 100%; padding: 6px 7px; font-size: 12px; }
             .if-ord-tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
@@ -103,6 +101,10 @@
                 .if-ord-entry { grid-template-columns: repeat(2, 1fr); }
             }
         `;
+        if (existing) { existing.textContent = cssText; return; }
+        const st = document.createElement('style');
+        st.id = 'if-ord-styles';
+        st.textContent = cssText;
         document.head.appendChild(st);
     }
 
@@ -401,10 +403,10 @@
                     <td>${r.rate}${lineNet > 0 ? `<br><small style="color:var(--if-muted);">₹${lineNet.toFixed(0)}</small>` : ''}</td>
                     <td>${IF.esc(r.disc || '-')}</td>
                     <td>${IF.esc(r.fold)}</td>
-                    <td>${IF.esc(r.cancel)}</td>
+                    <td><strong>${IF.esc(r.cancel)}</strong></td>
                     <td style="text-align:center;"><button type="button" class="if-btn-del" style="padding:2px 6px;" onclick="IF.ofDelRow(${i})">✕</button></td>
                 </tr>`;
-        }).join('') : `<tr><td colspan="8" style="text-align:center; padding:12px; color:var(--if-muted);">Item → Qnty → Unit (Pcs/Set/Bale) → Rate → Disc → Fold → Cancel (Enter se add hoga)</td></tr>`;
+        }).join('') : `<tr><td colspan="8" style="text-align:center; padding:12px; color:var(--if-muted);">Item → Qnty → Unit (Pcs/Set/Bale) → Rate → Disc → Fold → Cancel Colors (Enter se add hoga)</td></tr>`;
     }
 
     IF.ofAddBatchItem = () => {
@@ -424,7 +426,7 @@
 
         const discVal = (dsEl?.value || '').trim();
         const foldVal = (flEl?.value || 'Box Fold').trim();
-        const cancelVal = (cnEl?.value || '-').trim();
+        const cancelVal = (cnEl?.value || '-').trim() || '-';
         const existing = s.batch.findIndex((b) => b.name === name && (b.unit || 'Pcs') === unit && b.fold === foldVal && b.cancel === cancelVal && (b.disc || '') === discVal);
         if (existing >= 0) {
             s.batch[existing].qty = IF.num(s.batch[existing].qty) + qty;
@@ -438,7 +440,7 @@
         rtEl.value = '';
         dsEl.value = '';
         flEl.value = document.getElementById('of-fold')?.value || 'Box Fold';
-        cnEl.value = '-';
+        cnEl.value = '';
 
         renderBatchTable();
         IF.toast(`✅ Added: ${name} (${qty} ${unit}) — Agla item daalein ya [Ctrl+Enter]`);
@@ -498,13 +500,13 @@
                             <div><label>Rate</label><input id="of-cur-rate" type="number" min="0" placeholder="0"></div>
                             <div><label>Disc (% / ₹)</label><input id="of-cur-disc" placeholder="5% / 20" autocomplete="off"></div>
                             <div><label>Fold</label><input id="of-cur-fold" value="${IF.esc(ord?.fold || 'Box Fold')}"></div>
-                            <div><label>Cancel</label><input id="of-cur-cancel" value="-"></div>
+                            <div><label>Cancel Colors</label><input id="of-cur-cancel" placeholder="Red, Green, Blue..." autocomplete="off"></div>
                             <button type="button" id="of-add-btn" class="if-btn-gold" style="padding:7px 11px;font-size:11.5px;white-space:nowrap;" onclick="IF.ofAddBatchItem()">+ Add</button>
                         </div>
 
                         <div style="max-height:240px;overflow-y:auto;">
                             <table class="if-ord-tbl">
-                                <thead><tr><th style="width:36px;">S.No</th><th>Particulars</th><th style="width:88px;">Qnty</th><th style="width:72px;">Rate</th><th style="width:65px;">Disc</th><th style="width:76px;">Fold</th><th style="width:68px;">Cancel</th><th style="width:36px;">Del</th></tr></thead>
+                                <thead><tr><th style="width:36px;">S.No</th><th>Particulars</th><th style="width:82px;">Qnty</th><th style="width:68px;">Rate</th><th style="width:58px;">Disc</th><th style="width:74px;">Fold</th><th style="width:155px;">Cancel</th><th style="width:36px;">Del</th></tr></thead>
                                 <tbody id="of-items-tb"></tbody>
                             </table>
                         </div>
@@ -802,14 +804,14 @@
                     <div class="mn">
                         <div class="sb"><b>M/s.:</b> ${IF.esc(data.partyName || '-')}<br><small>${IF.esc(data.partyAddress || '-')} | Mob: ${IF.esc(data.partyMob || '-')}</small></div>
                         <table>
-                            <thead><tr><th style="width:36px;">S.No</th><th>Particulars</th><th style="width:74px;">Qnty</th><th style="width:55px;">Rate</th><th style="width:55px;">Disc</th><th style="width:72px;">Fold</th><th style="width:62px;">Cancel</th>${showAmt ? '<th style="width:70px;text-align:right;">Amt</th>' : ''}</tr></thead>
+                            <thead><tr><th style="width:34px;">S.No</th><th>Particulars</th><th style="width:72px;">Qnty</th><th style="width:52px;">Rate</th><th style="width:52px;">Disc</th><th style="width:68px;">Fold</th><th style="width:110px;">Cancel</th>${showAmt ? '<th style="width:68px;text-align:right;">Amt</th>' : ''}</tr></thead>
                             <tbody>${(data.items || []).map((r, i) => {
                                 const lg = IF.num(r.qty) * IF.num(r.rate);
                                 const ln = Math.max(0, lg - parseDiscAmt(r.disc, lg, r.qty, true));
-                                return `<tr><td>${i + 1}</td><td><b>${IF.esc(r.name)}</b></td><td><b>${r.qty} ${IF.esc(r.unit || 'Pcs')}</b></td><td>${r.rate}</td><td>${IF.esc(r.disc || '-')}</td><td>${IF.esc(r.fold)}</td><td>${IF.esc(r.cancel)}</td>${showAmt ? `<td style="text-align:right;">₹${ln.toFixed(0)}</td>` : ''}</tr>`;
+                                return `<tr><td>${i + 1}</td><td><b>${IF.esc(r.name)}</b></td><td><b>${r.qty} ${IF.esc(r.unit || 'Pcs')}</b></td><td>${r.rate}</td><td>${IF.esc(r.disc || '-')}</td><td>${IF.esc(r.fold)}</td><td><b>${IF.esc(r.cancel)}</b></td>${showAmt ? `<td style="text-align:right;">₹${ln.toFixed(0)}</td>` : ''}</tr>`;
                             }).join('')}</tbody>
                             <tfoot>
-                                <tr><th colspan="2">TOTAL (${(data.items || []).length} Items)</th><th colspan="${showAmt ? 5 : 5}">${IF.esc(tot.unitSummary)}</th>${showAmt ? `<th style="text-align:right;">₹${tot.subTotal.toFixed(0)}</th>` : ''}</tr>
+                                <tr><th colspan="2">TOTAL (${(data.items || []).length} Items)</th><th colspan="5">${IF.esc(tot.unitSummary)}</th>${showAmt ? `<th style="text-align:right;">₹${tot.subTotal.toFixed(0)}</th>` : ''}</tr>
                                 ${data.billDisc ? `<tr><th colspan="${showAmt ? 7 : 6}" style="text-align:right;">Less Bill Discount (${IF.esc(data.billDisc)}):</th>${showAmt ? `<th style="text-align:right;">- ₹${tot.billDiscAmt.toFixed(0)}</th>` : ''}</tr>` : ''}
                                 ${showAmt && data.billDisc ? `<tr><th colspan="7" style="text-align:right;">NET ORDER AMOUNT:</th><th style="text-align:right;">₹${tot.netTotal.toFixed(0)}</th></tr>` : ''}
                             </tfoot>
