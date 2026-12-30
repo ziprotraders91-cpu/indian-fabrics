@@ -23,6 +23,28 @@
         lastSaveTime: 0
     };
 
+    function getShortFirmName(name) {
+        const words = String(name || '').trim().split(/\s+/).filter(Boolean);
+        if (!words.length) return 'I.F.';
+        if (words.length === 1) return words[0].length <= 6 ? words[0].toUpperCase() : `${words[0].slice(0, 2).toUpperCase()}.`;
+        return words.map((w) => `${w[0].toUpperCase()}.`).join('');
+    }
+
+    function getShortCity(city, address = '') {
+        const rawCity = String(city || '').trim();
+        const combined = `${rawCity} ${address || ''}`.toLowerCase();
+        if (/\bmau\b/.test(combined)) return 'Mau';
+        const firstWord = (rawCity || '').split(/[,\s]+/).filter(Boolean)[0] || '';
+        if (!firstWord) return '';
+        return firstWord.charAt(0).toUpperCase() + firstWord.slice(1).toLowerCase();
+    }
+
+    function buildDefaultSlipFrom(firmName, fObj = {}) {
+        const sf = getShortFirmName(firmName || fObj.name || 'INDIAN FABRICS');
+        const sc = getShortCity(fObj.city || '', fObj.address || '');
+        return sc ? `${sf} ${sc}` : sf;
+    }
+
     function bindEsc() {
         IF.onEsc = () => {
             if (s.view === 'form') {
@@ -205,7 +227,7 @@
     function showOrderPendingSide(ord) {
         if (!ord) {
             IF.renderSide('Challan Batch', `${s.chBatch.length} Items`, s.chBatch.map((x) => ({
-                label: x.name, meta: `${x.qty} Pc · ₹${IF.num(x.rate)}`
+                label: x.name, meta: `${x.qty} Pc${IF.num(x.rate) > 0 ? ` · ₹${IF.num(x.rate)}` : ''}`
             })), false);
             return;
         }
@@ -223,7 +245,11 @@
         const totEl = document.getElementById('ch-batch-tot');
         const totPcs = s.chBatch.reduce((a, b) => a + IF.num(b.qty), 0);
         const totAmt = s.chBatch.reduce((a, b) => a + IF.num(b.qty) * IF.num(b.rate), 0);
-        if (totEl) totEl.textContent = `Total: ${s.chBatch.length} Designs · ${totPcs} Pcs · ₹ ${totAmt.toLocaleString('en-IN')}`;
+        if (totEl) {
+            totEl.textContent = totAmt > 0
+                ? `Total: ${s.chBatch.length} Designs · ${totPcs} Pcs · ₹ ${totAmt.toLocaleString('en-IN')}`
+                : `Total: ${s.chBatch.length} Designs · ${totPcs} Pcs`;
+        }
     }
 
     function renderChBatchTable() {
@@ -237,18 +263,20 @@
                 .filter((b) => DK().norm(b.name) === DK().norm(it.name))
                 .reduce((a, b) => a + IF.num(b.qty), 0);
             const stColor = afterBal < 0 ? '#b91c1c' : '#15803d';
+            const rateNum = IF.num(it.rate);
+            const lineAmt = IF.num(it.qty) * rateNum;
             return `
                 <tr>
                     <td>${i + 1}</td>
                     <td><strong>${IF.esc(it.name)}</strong></td>
                     <td style="color:${stColor}; font-weight:700;">${effAvail} Pc${afterBal < 0 ? ` <small>(${afterBal})</small>` : ''}</td>
                     <td style="width:78px;"><input type="number" value="${IF.num(it.qty)}" min="1" oninput="IF.chLiveRow(${i},'qty',this.value)" onchange="IF.chUpdRow(${i},'qty',this.value)" style="width:100%; padding:4px 6px;"></td>
-                    <td style="width:82px;"><input type="number" value="${IF.num(it.rate)}" min="0" oninput="IF.chLiveRow(${i},'rate',this.value)" onchange="IF.chUpdRow(${i},'rate',this.value)" style="width:100%; padding:4px 6px;"></td>
-                    <td id="ch-row-amt-${i}">₹ ${(IF.num(it.qty) * IF.num(it.rate)).toLocaleString('en-IN')}</td>
+                    <td style="width:82px;"><input type="number" value="${rateNum > 0 ? rateNum : ''}" min="0" placeholder="Opt" oninput="IF.chLiveRow(${i},'rate',this.value)" onchange="IF.chUpdRow(${i},'rate',this.value)" style="width:100%; padding:4px 6px;"></td>
+                    <td id="ch-row-amt-${i}">${lineAmt > 0 ? `₹ ${lineAmt.toLocaleString('en-IN')}` : '-'}</td>
                     <td style="text-align:center;"><button type="button" class="if-btn-del" style="padding:2px 7px;" onclick="IF.chDelRow(${i})">✕</button></td>
                 </tr>
             `;
-        }).join('') : `<tr><td colspan="7" style="text-align:center; padding:12px; color:var(--if-muted);">Manual Mode: Item chunein → Qty → Rate (Enter se batch me judega)</td></tr>`;
+        }).join('') : `<tr><td colspan="7" style="text-align:center; padding:12px; color:var(--if-muted);">Manual Mode: Item chunein → Qty → Rate (Optional) (Enter se batch me judega)</td></tr>`;
     }
 
     IF.chLiveRow = (i, field, val) => {
@@ -261,7 +289,8 @@
             s.chBatch[i][field] = Math.max(0, n);
         }
         const amtEl = document.getElementById(`ch-row-amt-${i}`);
-        if (amtEl) amtEl.textContent = `₹ ${(IF.num(s.chBatch[i].qty) * IF.num(s.chBatch[i].rate)).toLocaleString('en-IN')}`;
+        const lineAmt = IF.num(s.chBatch[i].qty) * IF.num(s.chBatch[i].rate);
+        if (amtEl) amtEl.textContent = lineAmt > 0 ? `₹ ${lineAmt.toLocaleString('en-IN')}` : '-';
         updateBatchTotals();
     };
 
@@ -399,7 +428,7 @@
             return challans.filter((c) => {
                 const ord = c.orderId ? orders.find((o) => o.id === c.orderId) : null;
                 const itemTxt = (c.items || []).map((i) => `${i.name} ${i.qty}`).join(' ');
-                const blob = `${c.no} ${c.date} ${IF.fmtDate(c.date)} ${c.partyName} ${c.city} ${c.marka} ${c.firmName} ${ord ? ord.no : ''} ${itemTxt}`.toLowerCase();
+                const blob = `${c.no} ${c.date} ${IF.fmtDate(c.date)} ${c.partyName} ${c.city} ${c.marka} ${c.transport || ''} ${c.remarks || ''} ${c.firmName} ${ord ? ord.no : ''} ${itemTxt}`.toLowerCase();
                 return blob.includes(q);
             });
         };
@@ -411,7 +440,8 @@
             IF.renderSide(`Challan #${c.no}`, `${IF.fmtDate(c.date)} · ${totPcs} Pc`, [
                 { label: `Party: ${c.partyName}`, meta: c.city || '', active: true },
                 { label: `Marka: ${c.marka || '-'}`, meta: ord ? `Order #${ord.no}` : 'Manual' },
-                ...(c.items || []).map((it) => ({ label: it.name, meta: `${it.qty} Pc · ₹${IF.num(it.rate)}` }))
+                ...(c.transport ? [{ label: `Transport: ${c.transport}`, meta: 'LR/Transport' }] : []),
+                ...(c.items || []).map((it) => ({ label: it.name, meta: `${it.qty} Pc${IF.num(it.rate) > 0 ? ` · ₹${IF.num(it.rate)}` : ''}` }))
             ], false);
         };
 
@@ -431,7 +461,7 @@
                     return `
                         <tr class="if-nav-row ${i === s.regNav ? 'active' : ''}" onclick="IF.chEditFromReg('${escId}')">
                             <td><strong>#${IF.esc(c.no)}</strong><br><small>${IF.fmtDate(c.date)}</small></td>
-                            <td><strong>${IF.esc(c.partyName)}</strong><br><small>Marka: ${IF.esc(c.marka || '-')}</small></td>
+                            <td><strong>${IF.esc(c.partyName)}</strong><br><small>Marka: ${IF.esc(c.marka || '-')}${c.transport ? ` · ${IF.esc(c.transport)}` : ''}</small></td>
                             <td><strong>${totPcs} Pc</strong><br><small>${itemsSummary}</small></td>
                             <td>${ord ? `#${IF.esc(ord.no)}` : '-'}</td>
                             <td style="white-space:nowrap; text-align:right;">
@@ -457,7 +487,7 @@
         const left = `
             <div class="if-row">
                 <label>🔍 Universal Search :</label>
-                <input id="ch-reg-q" value="${IF.esc(s.regSearch)}" placeholder="Challan #, Party, Marka, Design, Order # ya Date..." autocomplete="off">
+                <input id="ch-reg-q" value="${IF.esc(s.regSearch)}" placeholder="Challan #, Party, Marka, Transport, Design, Order # ya Date..." autocomplete="off">
             </div>
             <div class="table-responsive">
                 <table class="if-tbl">
@@ -499,6 +529,8 @@
         return {
             firmName: document.getElementById('ch-firm')?.value || '',
             firmMeta: document.getElementById('ch-firm-meta')?.value || '',
+            slipFrom: document.getElementById('ch-slip-from')?.value || '',
+            slipShowParty: document.getElementById('ch-slip-party')?.checked ?? true,
             partyName: document.getElementById('ch-party')?.value || '',
             ordText: document.getElementById('ch-ord')?.value || '',
             address: document.getElementById('ch-addr')?.value || '',
@@ -506,7 +538,9 @@
             gst: document.getElementById('ch-gst')?.value || '',
             no: document.getElementById('ch-no')?.value || '',
             date: document.getElementById('ch-date')?.value || IF.today(),
-            marka: document.getElementById('ch-marka')?.value || ''
+            marka: document.getElementById('ch-marka')?.value || '',
+            transport: document.getElementById('ch-tr')?.value || '',
+            remarks: document.getElementById('ch-rem')?.value || ''
         };
     }
 
@@ -530,6 +564,10 @@
             ? (fObj.name ? `${[fObj.address, fObj.city].filter(Boolean).join(', ')} · Mob: ${fObj.mob || '-'} · GST: ${fObj.gst || '-'}` : draft.firmMeta)
             : (fObj.name ? `${[fObj.address, fObj.city].filter(Boolean).join(', ')} · Mob: ${fObj.mob || '-'} · GST: ${fObj.gst || '-'}` : '');
 
+        const defaultSlipFrom = buildDefaultSlipFrom(firmVal || fObj.name, fObj);
+        const slipFromVal = draft ? (draft.slipFrom || defaultSlipFrom) : (rec ? (rec.slipFrom || defaultSlipFrom) : (firmVal ? defaultSlipFrom : ''));
+        const slipShowPartyVal = draft ? draft.slipShowParty : (rec ? (rec.slipShowParty !== false) : true);
+
         const partyVal = draft ? draft.partyName : (rec ? (rec.partyName || p.name || '') : (p.name || ordObj?.partyName || ''));
         const addrVal = draft ? draft.address : (rec ? (rec.address || '') : [p.address, p.city].filter(Boolean).join(', '));
         const mobVal = draft ? draft.mob : (rec ? (rec.mob || '') : (p.mob || ''));
@@ -537,6 +575,8 @@
         const chNoVal = draft ? draft.no : (rec ? (rec.no || '') : getNextChallanNo());
         const chDateVal = draft ? draft.date : (rec ? (rec.date || IF.today()) : IF.today());
         const markaVal = draft ? draft.marka : (rec ? (rec.marka || '') : (ordObj ? (ordObj.marka || p.marka || '') : (p.marka || '')));
+        const trVal = draft ? draft.transport : (rec ? (rec.transport || '') : (ordObj ? (ordObj.transport || p.transport || '') : (p.transport || '')));
+        const remVal = draft ? draft.remarks : (rec ? (rec.remarks || '') : '');
         const ordTextVal = draft ? draft.ordText : (ordObj ? `#${ordObj.no}` : '');
 
         const headL = `
@@ -548,27 +588,39 @@
         const left = `
             <div class="if-row"><label>Firm (From) :</label><input id="ch-firm" value="${IF.esc(firmVal)}" placeholder="Side List se Apni Firm chunein..." autocomplete="off"></div>
             <div class="if-row"><label>Firm Info :</label><input id="ch-firm-meta" value="${IF.esc(firmMeta)}" placeholder="Firm select karne par khud bharega" readonly style="background:var(--if-cream);"></div>
-            <div class="if-sec">Party &amp; Order Details</div>
+            <div class="if-row">
+                <label>Slip From (Short) :</label>
+                <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+                    <input id="ch-slip-from" value="${IF.esc(slipFromVal)}" placeholder="e.g. K.T. Mau / I.F. Mau" style="flex:1; min-width:150px;" autocomplete="off">
+                    <label style="display:flex; align-items:center; gap:5px; font-size:11.5px; font-weight:700; cursor:pointer; white-space:nowrap;">
+                        <input id="ch-slip-party" type="checkbox" ${slipShowPartyVal ? 'checked' : ''} style="width:15px; height:15px; accent-color:var(--if-primary);">
+                        <span>Slip me Party Name</span>
+                    </label>
+                </div>
+            </div>
+
+            <div class="if-sec">Party, Order &amp; Transport Details</div>
             <div class="if-row"><label>Party Name * :</label><input id="ch-party" value="${IF.esc(partyVal)}" placeholder="Party naam likhein ya Side List se chunein..." autocomplete="off"></div>
             <div class="if-row"><label>Order # (Optional) :</label><input id="ch-ord" value="${IF.esc(ordTextVal)}" placeholder="Side List se Pending Order chunein..." autocomplete="off"></div>
             <div class="if-row"><label>Address / City :</label><input id="ch-addr" value="${IF.esc(addrVal)}"></div>
             <div class="if-row"><label>Mobile / GST :</label><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;"><input id="ch-mob" value="${IF.esc(mobVal)}" placeholder="Mobile"><input id="ch-gst" value="${IF.esc(gstVal)}" placeholder="GSTIN"></div></div>
             <div class="if-row"><label>Challan # / Date / Marka :</label><div style="display:grid;grid-template-columns:0.8fr 1.1fr 0.9fr;gap:8px;"><input id="ch-no" value="${IF.esc(chNoVal)}" placeholder="No." autocomplete="off"><input id="ch-date" type="date" value="${IF.esc(chDateVal)}"><input id="ch-marka" value="${IF.esc(markaVal)}" placeholder="Marka"></div></div>
+            <div class="if-row"><label>Transport / Remarks :</label><div style="display:grid;grid-template-columns:1fr 1.2fr;gap:8px;"><input id="ch-tr" value="${IF.esc(trVal)}" placeholder="Transport Name"><input id="ch-rem" value="${IF.esc(remVal)}" placeholder="Remarks (Optional)"></div></div>
 
-            <div class="if-sec">Manual Batch Entry (Save par Finished Stock minus hoga — 0 stock par bhi allow)</div>
+            <div class="if-sec">Manual Batch Entry (Rate Optional hai · 0 stock par bhi allow)</div>
             <div style="padding:10px;background:var(--if-cream);border:1px solid var(--if-gold);border-radius:10px;display:grid;grid-template-columns:1.8fr 0.8fr 0.8fr auto;gap:8px;align-items:end;margin-bottom:8px;">
                 <div>
                     <label style="font-size:10.5px;font-weight:800;color:var(--if-primary);display:block;margin-bottom:3px;">Item / Design <small id="ch-cur-av" style="color:#15803d;">(Stock: -)</small></label>
                     <input id="ch-cur-name" placeholder="Design likhein ya ↑↓ chunein..." style="width:100%;" autocomplete="off">
                 </div>
                 <div><label style="font-size:10.5px;font-weight:800;color:var(--if-primary);display:block;margin-bottom:3px;">Pcs</label><input id="ch-cur-qty" type="number" min="1" placeholder="0" style="width:100%;"></div>
-                <div><label style="font-size:10.5px;font-weight:800;color:var(--if-primary);display:block;margin-bottom:3px;">Rate (₹)</label><input id="ch-cur-rate" type="number" min="0" placeholder="0" style="width:100%;"></div>
+                <div><label style="font-size:10.5px;font-weight:800;color:var(--if-primary);display:block;margin-bottom:3px;">Rate (Opt)</label><input id="ch-cur-rate" type="number" min="0" placeholder="Optional" style="width:100%;"></div>
                 <button type="button" id="ch-add-btn" class="if-btn-gold" onclick="IF.chAddBatchItem()">+ Add</button>
             </div>
 
             <div class="table-responsive" style="max-height:220px;overflow-y:auto;">
                 <table class="if-tbl">
-                    <thead><tr><th>#</th><th>Design</th><th>Finished Stock</th><th>Qty</th><th>Rate</th><th>Amount</th><th>Del</th></tr></thead>
+                    <thead><tr><th>#</th><th>Design</th><th>Finished Stock</th><th>Qty</th><th>Rate (Opt)</th><th>Amount</th><th>Del</th></tr></thead>
                     <tbody id="ch-items-tb"></tbody>
                 </table>
             </div>
@@ -604,7 +656,7 @@
         };
 
         IF.bindFormControls({
-            focusOrder: ['ch-firm', 'ch-party', 'ch-ord', 'ch-addr', 'ch-mob', 'ch-gst', 'ch-no', 'ch-date', 'ch-marka', 'ch-cur-name', 'ch-cur-qty', 'ch-cur-rate'],
+            focusOrder: ['ch-firm', 'ch-party', 'ch-ord', 'ch-addr', 'ch-mob', 'ch-gst', 'ch-no', 'ch-date', 'ch-marka', 'ch-tr', 'ch-rem', 'ch-cur-name', 'ch-cur-qty', 'ch-cur-rate'],
             sideBindings: {
                 'ch-firm': {
                     title: `List of Firms (${firms.length})`,
@@ -615,6 +667,8 @@
                         s.selFirmId = it.id;
                         document.getElementById('ch-firm').value = it.f?.name || '';
                         document.getElementById('ch-firm-meta').value = `${[it.f?.address, it.f?.city].filter(Boolean).join(', ')} · Mob: ${it.f?.mob || '-'} · GST: ${it.f?.gst || '-'}`;
+                        const sfEl = document.getElementById('ch-slip-from');
+                        if (sfEl) sfEl.value = buildDefaultSlipFrom(it.f?.name || '', it.f || {});
                         IF.focusField(s.selPartyId ? 'ch-no' : 'ch-party');
                     }
                 },
@@ -636,7 +690,8 @@
                             address: [np.address, np.city].filter(Boolean).join(', '),
                             mob: np.mob || '',
                             gst: np.gst || '',
-                            marka: np.marka || cur.marka || ''
+                            marka: np.marka || cur.marka || '',
+                            transport: np.transport || cur.transport || ''
                         });
                     }
                 },
@@ -669,6 +724,7 @@
                             if (ordFirm) {
                                 cur.firmName = ordFirm.name || '';
                                 cur.firmMeta = `${[ordFirm.address, ordFirm.city].filter(Boolean).join(', ')} · Mob: ${ordFirm.mob || '-'} · GST: ${ordFirm.gst || '-'}`;
+                                cur.slipFrom = buildDefaultSlipFrom(ordFirm.name || '', ordFirm);
                             }
                         }
                         if (!s.selPartyId && (it.pid || it.ord?.partyName)) {
@@ -680,12 +736,15 @@
                                 cur.address = [ordParty.address, ordParty.city].filter(Boolean).join(', ');
                                 cur.mob = ordParty.mob || '';
                                 cur.gst = ordParty.gst || '';
+                                if (!cur.transport.trim()) cur.transport = ordParty.transport || '';
                             } else {
                                 cur.partyName = it.ord?.partyName || cur.partyName;
                             }
                         }
                         cur.ordText = `#${it.ord.no}`;
                         if (!cur.marka.trim()) cur.marka = it.ord.marka || '';
+                        if (!cur.transport.trim()) cur.transport = it.ord.transport || '';
+                        if (!cur.remarks.trim()) cur.remarks = it.ord.remarks || '';
                         renderFormScreen(s.selFirmId ? 'ch-no' : 'ch-firm', null, cur);
                         IF.toast(`📋 Order #${it.ord.no} link hua — Bagal ki list se Baki items add karein`);
                     },
@@ -838,6 +897,8 @@
                 date: chDate,
                 firmId: finalFirmId,
                 firmName: firmTxt,
+                slipFrom: (document.getElementById('ch-slip-from')?.value || '').trim(),
+                slipShowParty: Boolean(document.getElementById('ch-slip-party')?.checked ?? true),
                 partyId: finalPartyId,
                 partyName: partyTxt,
                 city: p.city || prevRec?.city || '',
@@ -845,6 +906,8 @@
                 mob: document.getElementById('ch-mob')?.value || '',
                 gst: document.getElementById('ch-gst')?.value || '',
                 marka: document.getElementById('ch-marka')?.value || '',
+                transport: (document.getElementById('ch-tr')?.value || '').trim(),
+                remarks: (document.getElementById('ch-rem')?.value || '').trim(),
                 orderId: s.linkedOrderId,
                 items: s.chBatch.map((r) => ({ ...r }))
             };
@@ -973,7 +1036,7 @@
     };
 
     /* ========================================================================
-       6. A4 DELIVERY CHALLAN & PACKING SLIP PRINT
+       6. A4 DELIVERY CHALLAN & PACKING SLIP PRINT (NO URL/TIME + SHORT FROM)
     ======================================================================== */
     function buildChallanA4HTML(data) {
         const firms = DK().getSync(DK().KEYS.FIRMS);
@@ -989,15 +1052,20 @@
 
         const firmName = data.firmName || fObj.name || 'INDIAN FABRICS';
         const firmAddr = [fObj.address, fObj.city].filter(Boolean).join(', ');
+        const slipFromText = (data.slipFrom || '').trim() || buildDefaultSlipFrom(firmName, fObj);
+        const showPartyOnSlip = data.slipShowParty !== false;
+        const cleanPartyName = String(data.partyName || '-').replace(/^[\s•\-\*\.]+/, '').trim();
         const toCity = data.city || pObj.city || 'DESTINATION';
         const items = data.items || [];
         const totPcs = items.reduce((a, b) => a + IF.num(b.qty), 0);
         const totAmt = items.reduce((a, b) => a + IF.num(b.qty) * IF.num(b.rate), 0);
+        const hasAnyRate = items.some((i) => IF.num(i.rate) > 0);
 
         return `<html><head><title>Delivery Challan #${IF.esc(data.no || '-')}</title><style>
-            @page { size: A4 portrait; margin: 10mm; }
-            body { font-family: Inter, Arial, sans-serif; margin: 0; color: #111; }
-            .box { border: 2px solid #5A2E3C; padding: 16px; box-sizing: border-box; }
+            @page { size: A4 portrait; margin: 0; }
+            * { box-sizing: border-box; }
+            body { font-family: Inter, Arial, sans-serif; margin: 0; padding: 10mm; color: #111; }
+            .box { border: 2px solid #5A2E3C; padding: 16px; }
             .hd { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #5A2E3C; padding-bottom: 10px; gap: 12px; }
             .meta { margin: 10px 0; font-size: 12.5px; line-height: 1.55; border: 1px solid #d1c7bd; background: #FAF6F0; padding: 8px 12px; }
             table { width: 100%; border-collapse: collapse; margin-top: 12px; }
@@ -1019,13 +1087,34 @@
                     </div>
                 </div>
                 <div class="meta">
-                    <div><b>M/s.:</b> ${IF.esc(data.partyName || '-')} &nbsp;|&nbsp; <b>Mob:</b> ${IF.esc(data.mob || '-')} &nbsp;|&nbsp; <b>GSTIN:</b> ${IF.esc(data.gst || '-')}</div>
-                    <div><b>Address:</b> ${IF.esc(data.address || '-')} &nbsp;|&nbsp; <b>Marka:</b> ${IF.esc(data.marka || '-')}</div>
+                    <div><b>Party:</b> ${IF.esc(cleanPartyName)} &nbsp;|&nbsp; <b>Mob:</b> ${IF.esc(data.mob || '-')} &nbsp;|&nbsp; <b>GSTIN:</b> ${IF.esc(data.gst || '-')}</div>
+                    <div><b>Address:</b> ${IF.esc(data.address || '-')} &nbsp;|&nbsp; <b>Marka:</b> ${IF.esc(data.marka || '-')} &nbsp;|&nbsp; <b>Transport:</b> ${IF.esc(data.transport || '-')}</div>
+                    ${data.remarks ? `<div><b>Remarks:</b> ${IF.esc(data.remarks)}</div>` : ''}
                 </div>
                 <table>
-                    <thead><tr><th style="width:42px;">#</th><th>Design / Particulars</th><th style="width:85px; text-align:right;">Qty (Pcs)</th><th style="width:85px; text-align:right;">Rate (₹)</th><th style="width:110px; text-align:right;">Amount (₹)</th></tr></thead>
-                    <tbody>${items.map((i, idx) => `<tr><td>${idx + 1}</td><td><b>${IF.esc(i.name)}</b></td><td style="text-align:right;"><b>${i.qty}</b></td><td style="text-align:right;">${IF.num(i.rate) || '-'}</td><td style="text-align:right;">${IF.num(i.rate) ? (IF.num(i.qty) * IF.num(i.rate)).toLocaleString('en-IN') : '-'}</td></tr>`).join('')}</tbody>
-                    <tfoot><tr><th colspan="2">TOTAL (${items.length} Items)</th><th style="text-align:right;">${totPcs} Pcs</th><th></th><th style="text-align:right;">${totAmt ? '₹ ' + totAmt.toLocaleString('en-IN') : ''}</th></tr></tfoot>
+                    <thead>
+                        <tr>
+                            <th style="width:42px;">#</th>
+                            <th>Design / Particulars</th>
+                            <th style="width:95px; text-align:right;">Qty (Pcs)</th>
+                            ${hasAnyRate ? '<th style="width:85px; text-align:right;">Rate (₹)</th><th style="width:110px; text-align:right;">Amount (₹)</th>' : ''}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${items.map((i, idx) => `<tr>
+                            <td>${idx + 1}</td>
+                            <td><b>${IF.esc(i.name)}</b></td>
+                            <td style="text-align:right;"><b>${i.qty}</b></td>
+                            ${hasAnyRate ? `<td style="text-align:right;">${IF.num(i.rate) || '-'}</td><td style="text-align:right;">${IF.num(i.rate) ? (IF.num(i.qty) * IF.num(i.rate)).toLocaleString('en-IN') : '-'}</td>` : ''}
+                        </tr>`).join('')}
+                    </tbody>
+                    <tfoot>
+                        <tr>
+                            <th colspan="2">TOTAL (${items.length} Items)</th>
+                            <th style="text-align:right;">${totPcs} Pcs</th>
+                            ${hasAnyRate ? `<th></th><th style="text-align:right;">${totAmt ? '₹ ' + totAmt.toLocaleString('en-IN') : ''}</th>` : ''}
+                        </tr>
+                    </tfoot>
                 </table>
                 <div class="sign">
                     <span>Receiver's Signature</span>
@@ -1046,8 +1135,10 @@
                     </div>
                 </div>
                 <div class="meta">
-                    <div><b>PARTY:</b> ${IF.esc(data.partyName || '-')}</div>
-                    <div><b>FROM:</b> ${IF.esc(firmName)} ${firmAddr ? `(${IF.esc(firmAddr)})` : ''}</div>
+                    ${showPartyOnSlip ? `<div><b>PARTY:</b> ${IF.esc(cleanPartyName)}</div>` : ''}
+                    <div><b>FROM:</b> ${IF.esc(slipFromText)}</div>
+                    ${data.transport ? `<div><b>TRANSPORT:</b> ${IF.esc(data.transport)}</div>` : ''}
+                    ${data.remarks ? `<div><b>REMARKS:</b> ${IF.esc(data.remarks)}</div>` : ''}
                 </div>
                 <table>
                     <thead><tr><th style="width:45px;">#</th><th>Item / Design</th><th style="width:110px; text-align:right;">Pcs</th></tr></thead>
@@ -1079,6 +1170,8 @@
         const html = buildChallanA4HTML({
             firmId: s.selFirmId,
             firmName: document.getElementById('ch-firm')?.value || '',
+            slipFrom: (document.getElementById('ch-slip-from')?.value || '').trim(),
+            slipShowParty: Boolean(document.getElementById('ch-slip-party')?.checked ?? true),
             partyId: s.selPartyId,
             partyName: document.getElementById('ch-party')?.value || '',
             city: p.city || prevRec?.city || '',
@@ -1088,6 +1181,8 @@
             no: document.getElementById('ch-no')?.value || '-',
             date: document.getElementById('ch-date')?.value || IF.today(),
             marka: document.getElementById('ch-marka')?.value || '-',
+            transport: (document.getElementById('ch-tr')?.value || '').trim(),
+            remarks: (document.getElementById('ch-rem')?.value || '').trim(),
             items: s.chBatch
         });
         openChallanPrintWin(html);
