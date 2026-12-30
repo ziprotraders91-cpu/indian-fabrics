@@ -112,16 +112,20 @@
         const cssText = `
             #if-main.if-ord-wide { max-width: 99vw; padding: 12px 10px; }
             #if-main.if-ord-wide .if-card { max-width: 1480px; }
-            #if-main.if-ord-wide .if-body { grid-template-columns: 1fr 250px; gap: 12px; padding: 12px 14px; }
+            #if-main.if-ord-wide .if-body { grid-template-columns: 1fr 245px; gap: 12px; padding: 12px 14px; }
             .if-ord-book { border: 2px solid var(--if-primary); border-radius: 10px; background: #fff; overflow: hidden; }
             .if-ord-hdr { background: var(--if-cream); border-bottom: 2px solid var(--if-primary); padding: 10px 14px; display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
             .if-ord-grid { display: grid; grid-template-columns: 1fr 205px; }
             .if-ord-main { border-right: 1.5px solid var(--if-primary); display: flex; flex-direction: column; min-width: 0; }
             .if-ord-ms { padding: 7px 10px; border-bottom: 1.5px solid var(--if-primary); display: flex; align-items: center; gap: 8px; background: #fffdfb; }
             .if-ord-ms input { flex: 1; border: none; border-bottom: 1.5px dashed var(--if-primary); border-radius: 0; font-size: 13.5px; font-weight: 800; background: transparent; padding: 4px; }
-            .if-ord-entry { padding: 8px; background: var(--if-cream); border-bottom: 1.5px solid var(--if-primary); display: grid; grid-template-columns: 1.2fr 0.48fr 68px 0.58fr 0.52fr 0.58fr 0.68fr 1.32fr auto; gap: 5px; align-items: end; }
+            .if-ord-entry { padding: 8px; background: var(--if-cream); border-bottom: 1.5px solid var(--if-primary); display: grid; grid-template-columns: 1.2fr 68px 0.62fr 0.56fr 0.6fr 0.9fr 1.28fr auto; gap: 6px; align-items: end; }
+            .if-ord-entry.has-pcs { grid-template-columns: 1.1fr 66px 0.58fr 0.62fr 0.52fr 0.56fr 0.85fr 1.18fr auto; }
             .if-ord-entry label { display: block; font-size: 10px; font-weight: 800; color: var(--if-primary); margin-bottom: 2px; white-space: nowrap; }
-            .if-ord-entry input, .if-ord-entry select { width: 100%; padding: 6px 6px; font-size: 12px; }
+            .if-ord-entry input, .if-ord-entry select { width: 100%; padding: 6px 7px; font-size: 12px; }
+            .if-ord-entry input[type=number]::-webkit-inner-spin-button,
+            .if-ord-entry input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+            .if-ord-entry input[type=number] { -moz-appearance: textfield; }
             .if-ord-tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
             .if-ord-tbl th { background: var(--if-cream); color: var(--if-primary); border-bottom: 1.5px solid var(--if-primary); border-right: 1px solid rgba(176,138,93,0.4); padding: 6px; font-weight: 800; text-align: left; }
             .if-ord-tbl td { border-bottom: 1px solid var(--if-border); border-right: 1px solid var(--if-border); padding: 5px 6px; }
@@ -138,7 +142,7 @@
             @media (max-width: 960px) {
                 .if-ord-grid { grid-template-columns: 1fr; }
                 .if-ord-main { border-right: none; border-bottom: 1.5px solid var(--if-primary); }
-                .if-ord-entry { grid-template-columns: repeat(2, 1fr); }
+                .if-ord-entry, .if-ord-entry.has-pcs { grid-template-columns: repeat(2, 1fr); }
             }
         `;
         if (existing) { existing.textContent = cssText; return; }
@@ -270,7 +274,7 @@
             <div style="background:var(--if-cream); border:1px solid var(--if-gold); border-radius:10px; padding:12px 14px; margin-bottom:14px;">
                 <strong style="font-size:15px; color:var(--if-primary);">📝 Order Form Menu</strong>
                 <div style="font-size:12px; color:var(--if-muted); margin-top:2px;">
-                    Bina stock restriction ke naya Order lein (Set / Bale / Pcs + Pcs Detail + Discount) ya Saved Order Register dekhein
+                    Bina stock restriction ke naya Order lein (Unit → Qnty + Optional Pcs/Total Rate) ya Order Register dekhein
                 </div>
             </div>
             <button type="button" class="if-choice-btn ${s.choiceIdx === 0 ? 'active' : ''}" onclick="IF.ofOpenChoice(0)">
@@ -329,7 +333,7 @@
             const tot = calcOrderTotals(ord.items, ord.billDisc, ord.totalRate);
             IF.renderSide(`Order #${ord.no}`, `${IF.fmtDate(ord.date)} · ${ord.status || 'Pending'}`, [
                 { label: `Party: ${ord.partyName}`, meta: `Marka: ${ord.marka || '-'}`, active: true },
-                ...(tot.netTotal > 0 ? [{ label: `Total Value${ord.billDisc ? ` (Disc ${ord.billDisc})` : ''}`, meta: `₹${tot.netTotal.toFixed(0)}` }] : []),
+                ...(ord.showTotalInPrint && tot.netTotal > 0 ? [{ label: `Total Rate${ord.billDisc ? ` (Disc ${ord.billDisc})` : ''}`, meta: `₹${tot.netTotal.toFixed(0)}` }] : []),
                 ...prog.items.map((x, idx) => {
                     const it = ord.items?.[idx] || {};
                     const u = it.unit || 'Pcs';
@@ -419,7 +423,7 @@
     }
 
     /* ========================================================================
-       3. WIDE ORDER FORM (EDIT ITEMS + OPTIONAL RATE + FIRM EMAIL + SET/BALE PCS)
+       3. WIDE ORDER FORM (UNIT -> QNTY + OPTIONAL PCS + EMPTY FOLD + OPT TOTAL)
     ======================================================================== */
     function applyFirmToHeader(f) {
         const nameEl = document.getElementById('of-firm');
@@ -435,20 +439,22 @@
     }
 
     function syncUnitPcsBox() {
+        const entryBar = document.getElementById('of-entry-bar');
         const unEl = document.getElementById('of-cur-unit');
+        const pcsWrap = document.getElementById('of-cur-pcs-wrap');
         const pcsEl = document.getElementById('of-cur-pcs');
         const pcsLbl = document.getElementById('of-cur-pcs-lbl');
-        if (!unEl || !pcsEl) return;
+        if (!unEl || !pcsWrap || !pcsEl) return;
+
         const u = unEl.value;
-        if (u === 'Set' || u === 'Bale') {
-            pcsEl.style.opacity = '1';
+        const isSetOrBale = (u === 'Set' || u === 'Bale');
+        pcsWrap.style.display = isSetOrBale ? '' : 'none';
+        if (entryBar) entryBar.classList.toggle('has-pcs', isSetOrBale);
+        if (isSetOrBale) {
             pcsEl.placeholder = u === 'Set' ? '10 / 12' : 'Pcs/Bale';
-            if (pcsLbl) pcsLbl.textContent = `Pcs/${u} (Opt)`;
+            if (pcsLbl) pcsLbl.textContent = `1 ${u} = Pcs (Opt)`;
         } else {
             pcsEl.value = '';
-            pcsEl.style.opacity = '0.45';
-            pcsEl.placeholder = '-';
-            if (pcsLbl) pcsLbl.textContent = 'Pcs/Unit';
         }
     }
 
@@ -462,12 +468,12 @@
     function clearItemInputs() {
         const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
         setVal('of-cur-name', '');
-        setVal('of-cur-qty', '');
         setVal('of-cur-unit', 'Pcs');
+        setVal('of-cur-qty', '');
         setVal('of-cur-pcs', '');
         setVal('of-cur-rate', '');
         setVal('of-cur-disc', '');
-        setVal('of-cur-fold', document.getElementById('of-fold')?.value || 'Box Fold');
+        setVal('of-cur-fold', '');
         setVal('of-cur-cancel', '');
         syncUnitPcsBox();
         syncItemEditBtn();
@@ -480,8 +486,9 @@
 
         const billDiscRaw = document.getElementById('of-disc')?.value || '';
         const manualTotRate = document.getElementById('of-tot-rate')?.value || '';
+        const showTot = Boolean(document.getElementById('of-show-total')?.checked);
         const tot = calcOrderTotals(s.batch, billDiscRaw, manualTotRate);
-        const amtTxt = tot.netTotal > 0
+        const amtTxt = (showTot && tot.netTotal > 0)
             ? ` · Total Rate ₹${tot.netTotal.toFixed(0)}${(tot.itemDiscTotal + tot.billDiscAmt) > 0 && tot.manualNum <= 0 ? ` (Disc ₹${(tot.itemDiscTotal + tot.billDiscAmt).toFixed(0)})` : ''}`
             : (billDiscRaw ? ` · Bill Disc: ${billDiscRaw}` : '');
         if (totEl) totEl.textContent = `Total: ${s.batch.length} Designs · ${tot.unitSummary}${amtTxt}`;
@@ -496,16 +503,16 @@
                     <td style="text-align:center;">${i + 1}</td>
                     <td><strong>${IF.esc(r.name)}</strong></td>
                     <td>${formatItemQtyHTML(r)}</td>
-                    <td>${rateNum > 0 ? `${rateNum}${lineNet > 0 ? `<br><small style="color:var(--if-muted);">₹${lineNet.toFixed(0)}</small>` : ''}` : '-'}</td>
+                    <td>${rateNum > 0 ? `${rateNum}${(showTot && lineNet > 0) ? `<br><small style="color:var(--if-muted);">₹${lineNet.toFixed(0)}</small>` : ''}` : '-'}</td>
                     <td>${IF.esc(r.disc || '-')}</td>
-                    <td>${IF.esc(r.fold)}</td>
+                    <td>${IF.esc(r.fold || '-')}</td>
                     <td><strong>${IF.esc(r.cancel)}</strong></td>
                     <td style="text-align:center; white-space:nowrap;">
                         <button type="button" class="if-btn" style="padding:2px 6px;" onclick="event.stopPropagation(); IF.ofEditRow(${i})">✏️</button>
                         <button type="button" class="if-btn-del" style="padding:2px 6px;" onclick="event.stopPropagation(); IF.ofDelRow(${i})">✕</button>
                     </td>
                 </tr>`;
-        }).join('') : `<tr><td colspan="8" style="text-align:center; padding:12px; color:var(--if-muted);">Item → Qnty → Unit (Set/Bale par Pcs option) → Rate (Optional) → Disc → Fold → Cancel Colors</td></tr>`;
+        }).join('') : `<tr><td colspan="8" style="text-align:center; padding:12px; color:var(--if-muted);">Item → Unit (Pcs/Set/Bale) → Qnty → Rate (Opt) → Disc → Fold → Cancel Colors</td></tr>`;
     }
 
     IF.ofEditRow = (i) => {
@@ -514,12 +521,12 @@
         s.editItemIdx = i;
         const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
         setVal('of-cur-name', r.name || '');
-        setVal('of-cur-qty', r.qty || '');
         setVal('of-cur-unit', r.unit || 'Pcs');
+        setVal('of-cur-qty', r.qty || '');
         setVal('of-cur-pcs', r.pcsPerUnit || '');
         setVal('of-cur-rate', IF.num(r.rate) > 0 ? r.rate : '');
         setVal('of-cur-disc', r.disc || '');
-        setVal('of-cur-fold', r.fold || 'Box Fold');
+        setVal('of-cur-fold', (r.fold && r.fold !== '-') ? r.fold : '');
         setVal('of-cur-cancel', (r.cancel && r.cancel !== '-') ? r.cancel : '');
         syncUnitPcsBox();
         syncItemEditBtn();
@@ -536,8 +543,8 @@
 
     IF.ofAddBatchItem = () => {
         const nmEl = document.getElementById('of-cur-name');
-        const qtEl = document.getElementById('of-cur-qty');
         const unEl = document.getElementById('of-cur-unit');
+        const qtEl = document.getElementById('of-cur-qty');
         const pcEl = document.getElementById('of-cur-pcs');
         const rtEl = document.getElementById('of-cur-rate');
         const dsEl = document.getElementById('of-cur-disc');
@@ -545,8 +552,8 @@
         const cnEl = document.getElementById('of-cur-cancel');
 
         const name = DK().norm(nmEl?.value || '');
-        const qty = Math.round(IF.num(qtEl?.value));
         const unit = String(unEl?.value || 'Pcs').trim() || 'Pcs';
+        const qty = Math.round(IF.num(qtEl?.value));
         const pcsPerUnit = (unit === 'Set' || unit === 'Bale') && Math.round(IF.num(pcEl?.value)) > 0
             ? Math.round(IF.num(pcEl?.value))
             : '';
@@ -555,7 +562,8 @@
 
         const rateVal = Math.max(0, IF.num(rtEl?.value));
         const discVal = (dsEl?.value || '').trim();
-        const foldVal = (flEl?.value || 'Box Fold').trim();
+        const sideFold = (document.getElementById('of-fold')?.value || '').trim();
+        const foldVal = (flEl?.value || sideFold || '-').trim() || '-';
         const cancelVal = (cnEl?.value || '-').trim() || '-';
         const itemObj = { name, qty, unit, pcsPerUnit, rate: rateVal, disc: discVal, fold: foldVal, cancel: cancelVal };
 
@@ -605,6 +613,7 @@
         const fObj = s.selFirmId ? (firms.find((x) => x.id === s.selFirmId) || {}) : {};
         const firmEmailVal = ord ? (ord.firmEmail ?? getFirmEmail(fObj)) : getFirmEmail(fObj);
         const nextNo = ord ? ord.no : getNextOrderNo();
+        const showTotChecked = Boolean(ord?.showTotalInPrint);
 
         const headL = `
             <h2>Order Form (${ord ? `Edit #${IF.esc(ord.no)}` : 'Wide Batch Mode'})</h2>
@@ -646,14 +655,14 @@
                             </div>
                         </div>
 
-                        <div class="if-ord-entry">
+                        <div id="of-entry-bar" class="if-ord-entry">
                             <div><label>Item / Design</label><input id="of-cur-name" placeholder="Design..." autocomplete="off"></div>
-                            <div><label>Qnty</label><input id="of-cur-qty" type="number" min="1" placeholder="0"></div>
                             <div><label>Unit</label><select id="of-cur-unit"><option value="Pcs">Pcs</option><option value="Set">Set</option><option value="Bale">Bale</option></select></div>
-                            <div><label id="of-cur-pcs-lbl">Pcs/Unit</label><input id="of-cur-pcs" type="number" min="1" placeholder="-"></div>
+                            <div><label>Qnty</label><input id="of-cur-qty" type="number" min="1" placeholder="0"></div>
+                            <div id="of-cur-pcs-wrap" style="display:none;"><label id="of-cur-pcs-lbl">1 Set = Pcs</label><input id="of-cur-pcs" type="number" min="1" placeholder="10 / 12"></div>
                             <div><label>Rate (Opt)</label><input id="of-cur-rate" type="number" min="0" placeholder="Opt"></div>
                             <div><label>Disc (% / ₹)</label><input id="of-cur-disc" placeholder="5% / 20" autocomplete="off"></div>
-                            <div><label>Fold</label><input id="of-cur-fold" value="${IF.esc(ord?.fold || 'Box Fold')}"></div>
+                            <div><label>Fold</label><input id="of-cur-fold" value="" placeholder="Fold..." autocomplete="off"></div>
                             <div><label>Cancel Colors</label><input id="of-cur-cancel" placeholder="Red, Green, Blue..." autocomplete="off"></div>
                             <div style="display:flex;gap:4px;">
                                 <button type="button" id="of-add-btn" class="if-btn-gold" style="padding:7px 10px;font-size:11.5px;white-space:nowrap;" onclick="IF.ofAddBatchItem()">+ Add</button>
@@ -663,7 +672,7 @@
 
                         <div style="max-height:240px;overflow-y:auto;">
                             <table class="if-ord-tbl">
-                                <thead><tr><th style="width:34px;">S.No</th><th>Particulars</th><th style="width:118px;">Qnty / Pcs</th><th style="width:65px;">Rate</th><th style="width:55px;">Disc</th><th style="width:72px;">Fold</th><th style="width:150px;">Cancel</th><th style="width:64px;">Edit/Del</th></tr></thead>
+                                <thead><tr><th style="width:34px;">S.No</th><th>Particulars</th><th style="width:118px;">Qnty / Pcs</th><th style="width:65px;">Rate</th><th style="width:55px;">Disc</th><th style="width:92px;">Fold</th><th style="width:140px;">Cancel</th><th style="width:64px;">Edit/Del</th></tr></thead>
                                 <tbody id="of-items-tb"></tbody>
                             </table>
                         </div>
@@ -684,9 +693,16 @@
                         <div class="if-ord-box"><label>Transport</label><input id="of-tr" value="${IF.esc(ord?.transport || '')}" placeholder="Transport"></div>
                         <div class="if-ord-box"><label>Agent Name</label><input id="of-agent" value="${IF.esc(ord?.agent || '')}" placeholder="Agent Name"></div>
                         <div class="if-ord-box"><label>Box / Paper / No Box</label><input id="of-pack" value="${IF.esc(ord?.pack || 'Box')}" autocomplete="off"></div>
-                        <div class="if-ord-box"><label>Fold</label><input id="of-fold" value="${IF.esc(ord?.fold || 'Box Fold')}" autocomplete="off"></div>
+                        <div class="if-ord-box"><label>Fold (Optional)</label><input id="of-fold" value="${IF.esc(ord?.fold && ord.fold !== '-' ? ord.fold : '')}" placeholder="Fold..." autocomplete="off"></div>
                         <div class="if-ord-box"><label>Bill Disc (% / ₹)</label><input id="of-disc" value="${IF.esc(ord?.billDisc || '')}" placeholder="e.g. 5% or 500" oninput="IF.ofRefreshTotals()"></div>
-                        <div class="if-ord-box"><label>Total Rate (Optional)</label><input id="of-tot-rate" type="number" min="0" value="${IF.esc(ord?.totalRate || '')}" placeholder="Optional" oninput="IF.ofRefreshTotals()"></div>
+                        <div class="if-ord-box">
+                            <label>Total Rate (Optional)</label>
+                            <input id="of-tot-rate" type="number" min="0" value="${IF.esc(ord?.totalRate || '')}" placeholder="Optional" oninput="IF.ofOnTotRateInput()">
+                            <label style="display:flex;align-items:center;gap:6px;margin-top:5px;font-size:10.5px;font-weight:700;cursor:pointer;color:var(--if-text);">
+                                <input id="of-show-total" type="checkbox" ${showTotChecked ? 'checked' : ''} style="width:14px;height:14px;accent-color:var(--if-primary);" onchange="IF.ofRefreshTotals()">
+                                <span>Print mein Total Amt dikhayein</span>
+                            </label>
+                        </div>
                         <div class="if-ord-box" style="border-bottom:none;"><label>Remarks</label><input id="of-rem" value="${IF.esc(ord?.remarks || '')}" placeholder="Enter = Save"></div>
                     </div>
                 </div>
@@ -695,7 +711,7 @@
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:10px;flex-wrap:wrap;">
                 <div style="display:flex;gap:8px;align-items:center;">
                     ${ord ? `<button type="button" class="if-btn-del" onclick="IF.ofDeleteOrder('${IF.esc(ord.id)}')">🗑️ Delete Order</button>` : ''}
-                    <small style="color:var(--if-muted);font-weight:700;">Tip: Kisi bhi item par click / ✏️ karke edit kar sakte hain · Rate optional hai</small>
+                    <small style="color:var(--if-muted);font-weight:700;">Tip: Kisi bhi item par click / ✏️ karke edit kar sakte hain · Total Rate optional hai</small>
                 </div>
                 <div style="display:flex;gap:8px;">
                     <button type="button" class="if-btn" onclick="IF.ofPrintBook()">🖨️ Print A4 Form</button>
@@ -714,6 +730,12 @@
         `;
 
         IF.ofRefreshTotals = () => renderBatchTable();
+        IF.ofOnTotRateInput = () => {
+            const val = IF.num(document.getElementById('of-tot-rate')?.value);
+            const chk = document.getElementById('of-show-total');
+            if (chk && val > 0) chk.checked = true;
+            renderBatchTable();
+        };
 
         IF.renderShell(headL, left, '[Enter] Agla Box · [Shift+Enter] Pichhla · [Ctrl+Enter] Save · [Esc] Back');
         setWideMode(true);
@@ -723,7 +745,7 @@
 
         document.getElementById('of-cur-unit')?.addEventListener('change', syncUnitPcsBox);
 
-        const batchIds = ['of-cur-name', 'of-cur-qty', 'of-cur-unit', 'of-cur-pcs', 'of-cur-rate', 'of-cur-disc', 'of-cur-fold', 'of-cur-cancel'];
+        const batchIds = ['of-cur-name', 'of-cur-unit', 'of-cur-qty', 'of-cur-pcs', 'of-cur-rate', 'of-cur-disc', 'of-cur-fold', 'of-cur-cancel'];
         const focusOrder = [
             'of-firm', 'of-firm-email', 'of-party', 'of-party-addr', 'of-party-mob',
             ...batchIds,
@@ -731,9 +753,9 @@
         ];
 
         IF.onCustomFieldEnter = (id) => {
-            if (id === 'of-cur-unit') {
+            if (id === 'of-cur-qty') {
                 const u = document.getElementById('of-cur-unit')?.value || 'Pcs';
-                IF.focusField(u === 'Set' || u === 'Bale' ? 'of-cur-pcs' : 'of-cur-rate');
+                IF.focusField((u === 'Set' || u === 'Bale') ? 'of-cur-pcs' : 'of-cur-rate');
                 return true;
             }
             if (id === 'of-cur-cancel') { IF.ofAddBatchItem(); return true; }
@@ -773,7 +795,7 @@
                     noAutoHighlight: true,
                     getItems: (q) => designOpts.filter((d) => !q || `${d.design} ${d.kariger}`.toLowerCase().includes(q.toLowerCase()))
                         .slice(0, 60).map((d) => ({ label: d.design, meta: `${d.finishedQty} Pc Fin${d.kariger ? ` · ${d.kariger}` : ''}` })),
-                    onPick: (it) => { document.getElementById('of-cur-name').value = it.label; IF.focusField('of-cur-qty'); },
+                    onPick: (it) => { document.getElementById('of-cur-name').value = it.label; IF.focusField('of-cur-unit'); },
                     onEmptyEnter: () => { if (s.batch.length) IF.focusField('of-no'); }
                 },
                 'of-pack': {
@@ -783,6 +805,7 @@
                 },
                 'of-fold': {
                     title: 'Fold Type',
+                    noAutoHighlight: true,
                     getItems: (q) => ['Box Fold', 'Book Fold', 'Patti Fold', 'Roll Fold'].filter((x) => !q || x.toLowerCase().includes(q.toLowerCase())).map((x) => ({ label: x, meta: 'Fold' })),
                     onPick: (it) => { document.getElementById('of-fold').value = it.label; IF.focusField('of-disc'); }
                 }
@@ -814,7 +837,7 @@
     }
 
     /* ========================================================================
-       4. SAVE, DELETE & A4 ORDER PRINT
+       4. SAVE, DELETE & CLEAN A4 ORDER PRINT (NO URL / NO TIME HEADER)
     ======================================================================== */
     IF.ofAskSave = () => {
         const partyTxt = (document.getElementById('of-party')?.value || '').trim();
@@ -879,9 +902,10 @@
                 transport: document.getElementById('of-tr')?.value || '',
                 agent: document.getElementById('of-agent')?.value || '',
                 pack: document.getElementById('of-pack')?.value || 'Box',
-                fold: document.getElementById('of-fold')?.value || 'Box Fold',
+                fold: (document.getElementById('of-fold')?.value || '').trim(),
                 billDisc: (document.getElementById('of-disc')?.value || '').trim(),
                 totalRate: (document.getElementById('of-tot-rate')?.value || '').trim(),
+                showTotalInPrint: Boolean(document.getElementById('of-show-total')?.checked),
                 remarks: document.getElementById('of-rem')?.value || '',
                 status: finalStatus,
                 items: s.batch.map((r) => ({ ...r }))
@@ -947,13 +971,13 @@
         const fObj = DK().getSync(DK().KEYS.FIRMS).find((x) => x.id === data.firmId || DK().norm(x.name) === DK().norm(data.firmName)) || {};
         const emailVal = data.firmEmail || getFirmEmail(fObj);
         const tot = calcOrderTotals(data.items || [], data.billDisc, data.totalRate);
-        const showAmt = tot.netTotal > 0 || tot.gross > 0;
+        const showAmt = Boolean(data.showTotalInPrint) && (tot.netTotal > 0 || tot.gross > 0);
         return `<html><head><title>Order #${IF.esc(data.no || '-')}</title><style>
-            @page { size: A4 portrait; margin: 10mm; }
-            body { font-family: Inter, Arial, sans-serif; margin: 0; color: #111; }
+            @page { size: A4 portrait; margin: 0; }
+            body { font-family: Inter, Arial, sans-serif; margin: 0; padding: 10mm; color: #111; box-sizing: border-box; }
             .bk { border: 2px solid #5A2E3C; }
             .hd { background: #FAF6F0; border-bottom: 2px solid #5A2E3C; padding: 12px 14px; display: flex; justify-content: space-between; align-items: flex-start; }
-            .gr { display: grid; grid-template-columns: 1fr 220px; }
+            .gr { display: grid; grid-template-columns: 1fr 215px; }
             .mn { border-right: 1.5px solid #5A2E3C; display: flex; flex-direction: column; }
             table { width: 100%; border-collapse: collapse; }
             th, td { border: 1px solid #d9b86c; padding: 6px 7px; font-size: 11.5px; text-align: left; }
@@ -976,17 +1000,17 @@
                     <div class="mn">
                         <div class="sb"><b>M/s.:</b> ${IF.esc(data.partyName || '-')}<br><small>${IF.esc(data.partyAddress || '-')} | Mob: ${IF.esc(data.partyMob || '-')}</small></div>
                         <table>
-                            <thead><tr><th style="width:32px;">S.No</th><th>Particulars</th><th style="width:94px;">Qnty / Pcs</th><th style="width:50px;">Rate</th><th style="width:48px;">Disc</th><th style="width:66px;">Fold</th><th style="width:105px;">Cancel</th>${showAmt ? '<th style="width:66px;text-align:right;">Amt</th>' : ''}</tr></thead>
+                            <thead><tr><th style="width:32px;">S.No</th><th>Particulars</th><th style="width:94px;">Qnty / Pcs</th><th style="width:50px;">Rate</th><th style="width:48px;">Disc</th><th style="width:74px;">Fold</th><th style="width:105px;">Cancel</th>${showAmt ? '<th style="width:66px;text-align:right;">Amt</th>' : ''}</tr></thead>
                             <tbody>${(data.items || []).map((r, i) => {
                                 const rt = IF.num(r.rate);
                                 const lg = IF.num(r.qty) * rt;
                                 const ln = Math.max(0, lg - parseDiscAmt(r.disc, lg, r.qty, true));
-                                return `<tr><td>${i + 1}</td><td><b>${IF.esc(r.name)}</b></td><td>${formatItemQtyHTML(r)}</td><td>${rt > 0 ? rt : '-'}</td><td>${IF.esc(r.disc || '-')}</td><td>${IF.esc(r.fold)}</td><td><b>${IF.esc(r.cancel)}</b></td>${showAmt ? `<td style="text-align:right;">${ln > 0 ? `₹${ln.toFixed(0)}` : '-'}</td>` : ''}</tr>`;
+                                return `<tr><td>${i + 1}</td><td><b>${IF.esc(r.name)}</b></td><td>${formatItemQtyHTML(r)}</td><td>${rt > 0 ? rt : '-'}</td><td>${IF.esc(r.disc || '-')}</td><td>${IF.esc(r.fold || '-')}</td><td><b>${IF.esc(r.cancel)}</b></td>${showAmt ? `<td style="text-align:right;">${ln > 0 ? `₹${ln.toFixed(0)}` : '-'}</td>` : ''}</tr>`;
                             }).join('')}</tbody>
                             <tfoot>
                                 <tr><th colspan="2">TOTAL (${(data.items || []).length} Items)</th><th colspan="5">${IF.esc(tot.unitSummary)}</th>${showAmt ? `<th style="text-align:right;">${tot.subTotal > 0 ? `₹${tot.subTotal.toFixed(0)}` : '-'}</th>` : ''}</tr>
-                                ${data.billDisc ? `<tr><th colspan="${showAmt ? 7 : 6}" style="text-align:right;">Less Bill Discount (${IF.esc(data.billDisc)}):</th>${showAmt ? `<th style="text-align:right;">- ₹${tot.billDiscAmt.toFixed(0)}</th>` : ''}</tr>` : ''}
-                                ${showAmt && (data.billDisc || tot.manualNum > 0) ? `<tr><th colspan="7" style="text-align:right;">TOTAL RATE / NET AMOUNT:</th><th style="text-align:right;">₹${tot.netTotal.toFixed(0)}</th></tr>` : ''}
+                                ${showAmt && data.billDisc ? `<tr><th colspan="7" style="text-align:right;">Less Bill Discount (${IF.esc(data.billDisc)}):</th><th style="text-align:right;">- ₹${tot.billDiscAmt.toFixed(0)}</th></tr>` : ''}
+                                ${showAmt ? `<tr><th colspan="7" style="text-align:right;">TOTAL RATE / NET AMOUNT:</th><th style="text-align:right;">₹${tot.netTotal.toFixed(0)}</th></tr>` : ''}
                             </tfoot>
                         </table>
                     </div>
@@ -996,9 +1020,9 @@
                         <div class="sb"><b>Marka:</b> ${IF.esc(data.marka || '-')}</div>
                         <div class="sb"><b>Transport:</b> ${IF.esc(data.transport || '-')}</div>
                         <div class="sb"><b>Agent:</b> ${IF.esc(data.agent || '-')}</div>
-                        <div class="sb"><b>Pack:</b> ${IF.esc(data.pack || '-')} &nbsp;|&nbsp; <b>Fold:</b> ${IF.esc(data.fold || '-')}</div>
+                        <div class="sb"><b>Pack:</b> ${IF.esc(data.pack || '-')}${data.fold ? ` &nbsp;|&nbsp; <b>Fold:</b> ${IF.esc(data.fold)}` : ''}</div>
                         ${data.billDisc ? `<div class="sb"><b>Bill Disc:</b> ${IF.esc(data.billDisc)}</div>` : ''}
-                        ${tot.manualNum > 0 ? `<div class="sb"><b>Total Rate:</b> ₹${tot.manualNum.toFixed(0)}</div>` : ''}
+                        ${showAmt && tot.manualNum > 0 ? `<div class="sb"><b>Total Rate:</b> ₹${tot.manualNum.toFixed(0)}</div>` : ''}
                         <div class="sb" style="border-bottom:none;"><b>Remarks:</b> ${IF.esc(data.remarks || '-')}</div>
                     </div>
                 </div>
@@ -1033,9 +1057,10 @@
             transport: document.getElementById('of-tr')?.value,
             agent: document.getElementById('of-agent')?.value,
             pack: document.getElementById('of-pack')?.value,
-            fold: document.getElementById('of-fold')?.value,
+            fold: (document.getElementById('of-fold')?.value || '').trim(),
             billDisc: (document.getElementById('of-disc')?.value || '').trim(),
             totalRate: (document.getElementById('of-tot-rate')?.value || '').trim(),
+            showTotalInPrint: Boolean(document.getElementById('of-show-total')?.checked),
             remarks: document.getElementById('of-rem')?.value,
             items: s.batch
         });
