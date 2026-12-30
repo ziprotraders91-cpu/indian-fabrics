@@ -17,6 +17,7 @@
             fields: [
                 { k: 'name', l: 'Party Name', req: true, upper: true },
                 { k: 'mob', l: 'Mobile No.' },
+                { k: 'email', l: 'Email ID', type: 'email' },
                 { k: 'address', l: 'Address' },
                 { k: 'city', l: 'City', upper: true },
                 { k: 'gst', l: 'GSTIN', upper: true },
@@ -32,6 +33,7 @@
             fields: [
                 { k: 'name', l: 'Firm Name', req: true, upper: true },
                 { k: 'mob', l: 'Mobile No.' },
+                { k: 'email', l: 'Email ID', type: 'email' },
                 { k: 'address', l: 'Address' },
                 { k: 'city', l: 'City', upper: true },
                 { k: 'gst', l: 'GSTIN', upper: true }
@@ -109,7 +111,7 @@
             const g = grps.find((x) => x.key === String(r.type || '').toLowerCase());
             return `${g ? g.label : (r.type || '-')} · ${r.mobile || '-'}`;
         }
-        return [r.city, r.mob || r.mobile, r.marka].filter(Boolean).join(' · ') || '-';
+        return [r.city, r.mob || r.mobile, r.email, r.marka].filter(Boolean).join(' · ') || '-';
     };
 
     function getGroupsSync() {
@@ -340,7 +342,7 @@
         const left = `
             <div class="if-row">
                 <label>🔍 Search ${IF.esc(m.label)} :</label>
-                <input id="ms-alt-q" value="${IF.esc(state.search)}" placeholder="Naam, Mobile, City, GST likhein..." autocomplete="off">
+                <input id="ms-alt-q" value="${IF.esc(state.search)}" placeholder="Naam, Mobile, Email, City, GST likhein..." autocomplete="off">
             </div>
             <div class="table-responsive">
                 <table class="if-tbl">
@@ -443,6 +445,9 @@
                 if (!val && !isEdit) val = IF.today();
                 return `<div class="if-row"><label>${f.l} :</label><input id="mf-${f.k}" type="date" value="${IF.esc(val)}"></div>`;
             }
+            if (f.type === 'email') {
+                return `<div class="if-row"><label>${f.l} :</label><input id="mf-${f.k}" type="email" value="${IF.esc(val)}" placeholder="example@email.com" autocomplete="off"></div>`;
+            }
             if (f.type === 'yesno') {
                 const txt = state.selOutstation ? 'Yes (Bill+Slip)' : 'No (Local)';
                 return `<div class="if-row"><label>${f.l} :</label><input id="mf-${f.k}" type="text" value="${IF.esc(txt)}" readonly style="cursor:pointer;" placeholder="Side List se chunein..."></div>`;
@@ -493,7 +498,6 @@
 
         const sideBindings = {};
 
-        // Existing records list on the first (Name) field so duplicate check + quick Alter works via ↓ + Enter
         sideBindings[nameFieldId] = {
             title: `Existing ${m.label} (${state.rows.length})`,
             noAutoHighlight: true,
@@ -510,7 +514,6 @@
                     }));
             },
             onPick: (it) => {
-                // If user navigated with arrow keys and picked an existing item, open it for Alter
                 if (IF.sideNavigated && it.id) {
                     state.editId = it.id;
                     IF.toast(`✏️ [${it.label}] Alter ke liye load hua`);
