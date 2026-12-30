@@ -10,6 +10,7 @@
         fromRegister: false,
         externalBack: null,
         editOrderId: '',
+        editItemIdx: -1,
         selPartyId: '',
         selFirmId: '',
         batch: [],
@@ -28,6 +29,11 @@
         repNav: 0
     };
 
+    function getFirmEmail(f) {
+        if (!f || typeof f !== 'object') return '';
+        return String(f.email || f.emailId || f.mail || '').trim();
+    }
+
     function parseDiscAmt(raw, baseAmt, qty = 1, perUnit = false) {
         const str = String(raw ?? '').trim();
         if (!str || baseAmt <= 0) return 0;
@@ -38,16 +44,46 @@
         return Math.min(baseAmt, flat);
     }
 
-    function calcOrderTotals(items = [], billDiscRaw = '') {
+    function formatItemQtyHTML(r) {
+        const u = String(r.unit || 'Pcs').trim() || 'Pcs';
+        const q = IF.num(r.qty);
+        const ppu = Math.round(IF.num(r.pcsPerUnit));
+        if ((u === 'Set' || u === 'Bale') && ppu > 0) {
+            return `<strong>${q} ${IF.esc(u)}</strong><br><small style="color:var(--if-muted);">1×${ppu} = ${q * ppu} Pcs</small>`;
+        }
+        return `<strong>${q} ${IF.esc(u)}</strong>`;
+    }
+
+    function formatItemQtyText(r) {
+        const u = String(r.unit || 'Pcs').trim() || 'Pcs';
+        const q = IF.num(r.qty);
+        const ppu = Math.round(IF.num(r.pcsPerUnit));
+        if ((u === 'Set' || u === 'Bale') && ppu > 0) {
+            return `${q} ${u} (${ppu} Pc/${u} = ${q * ppu} Pcs)`;
+        }
+        return `${q} ${u}`;
+    }
+
+    function calcOrderTotals(items = [], billDiscRaw = '', manualTotalRate = '') {
         let gross = 0;
         let itemDiscTotal = 0;
+        let extraPcsFromSets = 0;
+        let hasSetBalePcs = false;
         const unitMap = new Map();
 
         (items || []).forEach((it) => {
             const q = IF.num(it.qty);
             const r = IF.num(it.rate);
             const u = String(it.unit || 'Pcs').trim() || 'Pcs';
+            const ppu = Math.round(IF.num(it.pcsPerUnit));
             unitMap.set(u, (unitMap.get(u) || 0) + q);
+
+            if ((u === 'Set' || u === 'Bale') && ppu > 0) {
+                extraPcsFromSets += q * ppu;
+                hasSetBalePcs = true;
+            } else if (u === 'Pcs') {
+                extraPcsFromSets += q;
+            }
 
             const lineGross = q * r;
             const lineDisc = parseDiscAmt(it.disc, lineGross, q, true);
@@ -57,10 +93,13 @@
 
         const subTotal = Math.max(0, gross - itemDiscTotal);
         const billDiscAmt = parseDiscAmt(billDiscRaw, subTotal, 1, false);
-        const netTotal = Math.max(0, subTotal - billDiscAmt);
-        const unitSummary = Array.from(unitMap.entries()).map(([u, q]) => `${q} ${u}`).join(' · ') || '0 Pcs';
+        const calcNet = Math.max(0, subTotal - billDiscAmt);
+        const manualNum = IF.num(manualTotalRate);
+        const netTotal = manualNum > 0 ? manualNum : calcNet;
+        const unitBase = Array.from(unitMap.entries()).map(([u, q]) => `${q} ${u}`).join(' · ') || '0 Pcs';
+        const unitSummary = hasSetBalePcs ? `${unitBase} (Total ${extraPcsFromSets} Pcs)` : unitBase;
 
-        return { gross, itemDiscTotal, subTotal, billDiscAmt, netTotal, unitSummary };
+        return { gross, itemDiscTotal, subTotal, billDiscAmt, netTotal, manualNum, unitSummary };
     }
 
     function setWideMode(on) {
@@ -75,17 +114,18 @@
             #if-main.if-ord-wide .if-card { max-width: 1480px; }
             #if-main.if-ord-wide .if-body { grid-template-columns: 1fr 250px; gap: 12px; padding: 12px 14px; }
             .if-ord-book { border: 2px solid var(--if-primary); border-radius: 10px; background: #fff; overflow: hidden; }
-            .if-ord-hdr { background: var(--if-cream); border-bottom: 2px solid var(--if-primary); padding: 10px 14px; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+            .if-ord-hdr { background: var(--if-cream); border-bottom: 2px solid var(--if-primary); padding: 10px 14px; display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
             .if-ord-grid { display: grid; grid-template-columns: 1fr 205px; }
             .if-ord-main { border-right: 1.5px solid var(--if-primary); display: flex; flex-direction: column; min-width: 0; }
             .if-ord-ms { padding: 7px 10px; border-bottom: 1.5px solid var(--if-primary); display: flex; align-items: center; gap: 8px; background: #fffdfb; }
             .if-ord-ms input { flex: 1; border: none; border-bottom: 1.5px dashed var(--if-primary); border-radius: 0; font-size: 13.5px; font-weight: 800; background: transparent; padding: 4px; }
-            .if-ord-entry { padding: 8px; background: var(--if-cream); border-bottom: 1.5px solid var(--if-primary); display: grid; grid-template-columns: 1.25fr 0.52fr 74px 0.55fr 0.65fr 0.72fr 1.45fr auto; gap: 6px; align-items: end; }
-            .if-ord-entry label { display: block; font-size: 10px; font-weight: 800; color: var(--if-primary); margin-bottom: 2px; }
-            .if-ord-entry input, .if-ord-entry select { width: 100%; padding: 6px 7px; font-size: 12px; }
+            .if-ord-entry { padding: 8px; background: var(--if-cream); border-bottom: 1.5px solid var(--if-primary); display: grid; grid-template-columns: 1.2fr 0.48fr 68px 0.58fr 0.52fr 0.58fr 0.68fr 1.32fr auto; gap: 5px; align-items: end; }
+            .if-ord-entry label { display: block; font-size: 10px; font-weight: 800; color: var(--if-primary); margin-bottom: 2px; white-space: nowrap; }
+            .if-ord-entry input, .if-ord-entry select { width: 100%; padding: 6px 6px; font-size: 12px; }
             .if-ord-tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
             .if-ord-tbl th { background: var(--if-cream); color: var(--if-primary); border-bottom: 1.5px solid var(--if-primary); border-right: 1px solid rgba(176,138,93,0.4); padding: 6px; font-weight: 800; text-align: left; }
             .if-ord-tbl td { border-bottom: 1px solid var(--if-border); border-right: 1px solid var(--if-border); padding: 5px 6px; }
+            .if-ord-tbl tr.editing { background: var(--if-gold-bg); }
             .if-ord-side { background: #fffdfb; display: flex; flex-direction: column; }
             .if-ord-box { border-bottom: 1px solid rgba(176,138,93,0.45); padding: 5px 8px; }
             .if-ord-box label { display: block; font-size: 10.5px; font-weight: 800; color: var(--if-primary); margin-bottom: 2px; }
@@ -119,6 +159,10 @@
     function bindEsc() {
         IF.onEsc = () => {
             if (s.view === 'form') {
+                if (s.editItemIdx >= 0) {
+                    IF.ofCancelItemEdit();
+                    return;
+                }
                 setWideMode(false);
                 if (typeof s.externalBack === 'function') {
                     const cb = s.externalBack;
@@ -149,6 +193,7 @@
         IF.screen = 'dk-order';
         IF.onCustomFieldEnter = null;
         s.externalBack = typeof opts.onBack === 'function' ? opts.onBack : null;
+        s.editItemIdx = -1;
         bindEsc();
 
         if (ordId) {
@@ -159,7 +204,7 @@
                 s.editOrderId = ord.id;
                 s.selFirmId = ord.firmId || '';
                 s.selPartyId = ord.partyId || '';
-                s.batch = (ord.items || []).map((x) => ({ unit: 'Pcs', disc: '', ...x }));
+                s.batch = (ord.items || []).map((x) => ({ unit: 'Pcs', pcsPerUnit: '', disc: '', ...x }));
                 render('of-cur-name', ord);
                 return;
             }
@@ -186,6 +231,7 @@
         s.fromRegister = false;
         s.externalBack = null;
         s.editOrderId = '';
+        s.editItemIdx = -1;
         if (idx === 0) {
             s.view = 'form';
             s.selFirmId = '';
@@ -203,6 +249,7 @@
     IF.ofBackToChoice = () => {
         s.view = 'choice';
         s.editOrderId = '';
+        s.editItemIdx = -1;
         s.fromRegister = false;
         s.externalBack = null;
         render();
@@ -223,7 +270,7 @@
             <div style="background:var(--if-cream); border:1px solid var(--if-gold); border-radius:10px; padding:12px 14px; margin-bottom:14px;">
                 <strong style="font-size:15px; color:var(--if-primary);">📝 Order Form Menu</strong>
                 <div style="font-size:12px; color:var(--if-muted); margin-top:2px;">
-                    Bina stock restriction ke naya Order lein (Set / Bale / Pcs + Discount) ya Saved Order Register dekhein
+                    Bina stock restriction ke naya Order lein (Set / Bale / Pcs + Pcs Detail + Discount) ya Saved Order Register dekhein
                 </div>
             </div>
             <button type="button" class="if-choice-btn ${s.choiceIdx === 0 ? 'active' : ''}" onclick="IF.ofOpenChoice(0)">
@@ -272,20 +319,23 @@
             if (!q) return orders;
             return orders.filter((o) => {
                 const prog = DK().getOrderProgress(o);
-                return `${prog.searchText} ${o.status || ''} ${o.firmName || ''}`.toLowerCase().includes(q);
+                return `${prog.searchText} ${o.status || ''} ${o.firmName || ''} ${o.firmEmail || ''}`.toLowerCase().includes(q);
             });
         };
 
         const showRegSide = (ord) => {
             if (!ord) return IF.renderSide('Order Register', '0', [], false);
             const prog = DK().getOrderProgress(ord);
-            const tot = calcOrderTotals(ord.items, ord.billDisc);
+            const tot = calcOrderTotals(ord.items, ord.billDisc, ord.totalRate);
             IF.renderSide(`Order #${ord.no}`, `${IF.fmtDate(ord.date)} · ${ord.status || 'Pending'}`, [
                 { label: `Party: ${ord.partyName}`, meta: `Marka: ${ord.marka || '-'}`, active: true },
-                ...(ord.billDisc ? [{ label: `Bill Discount: ${ord.billDisc}`, meta: `Net ₹${tot.netTotal.toFixed(0)}` }] : []),
+                ...(tot.netTotal > 0 ? [{ label: `Total Value${ord.billDisc ? ` (Disc ${ord.billDisc})` : ''}`, meta: `₹${tot.netTotal.toFixed(0)}` }] : []),
                 ...prog.items.map((x, idx) => {
-                    const u = ord.items?.[idx]?.unit || 'Pcs';
-                    return { label: x.name, meta: `Gaya ${x.sent}/${x.ordered} ${u} · Baki ${x.baki}` };
+                    const it = ord.items?.[idx] || {};
+                    const u = it.unit || 'Pcs';
+                    const ppu = Math.round(IF.num(it.pcsPerUnit));
+                    const pTxt = ((u === 'Set' || u === 'Bale') && ppu > 0) ? ` (1×${ppu})` : '';
+                    return { label: x.name, meta: `Gaya ${x.sent}/${x.ordered} ${u}${pTxt} · Baki ${x.baki}` };
                 }),
                 ...prog.challans.map((c) => ({
                     label: `🚚 Ch #${c.no} (${IF.fmtDate(c.date)})`,
@@ -309,9 +359,12 @@
                         ? `<span style="background:#dcfce7;color:#15803d;padding:1px 7px;border-radius:999px;font-size:10px;font-weight:800;">Complete</span>`
                         : `<span style="background:#fef2f2;color:#b91c1c;padding:1px 7px;border-radius:999px;font-size:10px;font-weight:800;">Pending</span>`;
                     const itemsHTML = prog.items.map((x, idx) => {
-                        const u = o.items?.[idx]?.unit || 'Pcs';
-                        const d = o.items?.[idx]?.disc ? ` · Disc ${IF.esc(o.items[idx].disc)}` : '';
-                        return `<div><strong>${IF.esc(x.name)}</strong>: Ord <b>${x.ordered} ${IF.esc(u)}</b> | <span style="color:#15803d;">Gaya ${x.sent}</span> | <span style="color:#b91c1c;">Baki ${x.baki}</span><small>${d}</small></div>`;
+                        const it = o.items?.[idx] || {};
+                        const u = it.unit || 'Pcs';
+                        const ppu = Math.round(IF.num(it.pcsPerUnit));
+                        const pTag = ((u === 'Set' || u === 'Bale') && ppu > 0) ? ` (${ppu}/u = ${x.ordered * ppu} Pc)` : '';
+                        const d = it.disc ? ` · Disc ${IF.esc(it.disc)}` : '';
+                        return `<div><strong>${IF.esc(x.name)}</strong>: Ord <b>${x.ordered} ${IF.esc(u)}</b><small>${IF.esc(pTag)}</small> | <span style="color:#15803d;">Gaya ${x.sent}</span> | <span style="color:#b91c1c;">Baki ${x.baki}</span><small>${d}</small></div>`;
                     }).join('');
                     const chHTML = prog.challans.map((c) => `<div style="font-size:11px;color:var(--if-muted);margin-top:2px;">🚚 Ch #${IF.esc(c.no)} (${IF.fmtDate(c.date)})</div>`).join('');
                     const escId = IF.esc(o.id);
@@ -366,17 +419,58 @@
     }
 
     /* ========================================================================
-       3. WIDE ORDER FORM (SET / BALE / PCS + ITEM & BILL DISCOUNT)
+       3. WIDE ORDER FORM (EDIT ITEMS + OPTIONAL RATE + FIRM EMAIL + SET/BALE PCS)
     ======================================================================== */
     function applyFirmToHeader(f) {
         const nameEl = document.getElementById('of-firm');
         const infoEl = document.getElementById('of-firm-info');
         const phEl = document.getElementById('of-firm-ph');
+        const emEl = document.getElementById('of-firm-email');
         const forEl = document.getElementById('of-firm-for');
         if (nameEl) nameEl.value = f?.name || '';
         if (infoEl) infoEl.textContent = f ? `GSTIN: ${f.gst || '-'} · ${[f.address, f.city].filter(Boolean).join(', ')}` : 'Side List se Apni Firm chunein';
         if (phEl) phEl.textContent = f?.mob ? `Mob: ${f.mob}` : '';
+        if (emEl) emEl.value = getFirmEmail(f);
         if (forEl) forEl.textContent = `For: ${f?.name || '-'}`;
+    }
+
+    function syncUnitPcsBox() {
+        const unEl = document.getElementById('of-cur-unit');
+        const pcsEl = document.getElementById('of-cur-pcs');
+        const pcsLbl = document.getElementById('of-cur-pcs-lbl');
+        if (!unEl || !pcsEl) return;
+        const u = unEl.value;
+        if (u === 'Set' || u === 'Bale') {
+            pcsEl.style.opacity = '1';
+            pcsEl.placeholder = u === 'Set' ? '10 / 12' : 'Pcs/Bale';
+            if (pcsLbl) pcsLbl.textContent = `Pcs/${u} (Opt)`;
+        } else {
+            pcsEl.value = '';
+            pcsEl.style.opacity = '0.45';
+            pcsEl.placeholder = '-';
+            if (pcsLbl) pcsLbl.textContent = 'Pcs/Unit';
+        }
+    }
+
+    function syncItemEditBtn() {
+        const btn = document.getElementById('of-add-btn');
+        const cBtn = document.getElementById('of-cancel-item-btn');
+        if (btn) btn.textContent = s.editItemIdx >= 0 ? '✓ Update' : '+ Add';
+        if (cBtn) cBtn.style.display = s.editItemIdx >= 0 ? '' : 'none';
+    }
+
+    function clearItemInputs() {
+        const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+        setVal('of-cur-name', '');
+        setVal('of-cur-qty', '');
+        setVal('of-cur-unit', 'Pcs');
+        setVal('of-cur-pcs', '');
+        setVal('of-cur-rate', '');
+        setVal('of-cur-disc', '');
+        setVal('of-cur-fold', document.getElementById('of-fold')?.value || 'Box Fold');
+        setVal('of-cur-cancel', '');
+        syncUnitPcsBox();
+        syncItemEditBtn();
     }
 
     function renderBatchTable() {
@@ -385,34 +479,66 @@
         if (!tb) return;
 
         const billDiscRaw = document.getElementById('of-disc')?.value || '';
-        const tot = calcOrderTotals(s.batch, billDiscRaw);
-        const amtTxt = tot.gross > 0
-            ? ` · Net ₹${tot.netTotal.toFixed(0)}${(tot.itemDiscTotal + tot.billDiscAmt) > 0 ? ` (Disc ₹${(tot.itemDiscTotal + tot.billDiscAmt).toFixed(0)})` : ''}`
+        const manualTotRate = document.getElementById('of-tot-rate')?.value || '';
+        const tot = calcOrderTotals(s.batch, billDiscRaw, manualTotRate);
+        const amtTxt = tot.netTotal > 0
+            ? ` · Total Rate ₹${tot.netTotal.toFixed(0)}${(tot.itemDiscTotal + tot.billDiscAmt) > 0 && tot.manualNum <= 0 ? ` (Disc ₹${(tot.itemDiscTotal + tot.billDiscAmt).toFixed(0)})` : ''}`
             : (billDiscRaw ? ` · Bill Disc: ${billDiscRaw}` : '');
         if (totEl) totEl.textContent = `Total: ${s.batch.length} Designs · ${tot.unitSummary}${amtTxt}`;
 
         tb.innerHTML = s.batch.length ? s.batch.map((r, i) => {
-            const unit = r.unit || 'Pcs';
-            const lineGross = IF.num(r.qty) * IF.num(r.rate);
+            const rateNum = IF.num(r.rate);
+            const lineGross = IF.num(r.qty) * rateNum;
             const lineNet = Math.max(0, lineGross - parseDiscAmt(r.disc, lineGross, r.qty, true));
+            const isEd = i === s.editItemIdx;
             return `
-                <tr>
+                <tr class="${isEd ? 'editing' : ''}" onclick="IF.ofEditRow(${i})" style="cursor:pointer;" title="Click to Edit Item">
                     <td style="text-align:center;">${i + 1}</td>
                     <td><strong>${IF.esc(r.name)}</strong></td>
-                    <td><strong>${r.qty} ${IF.esc(unit)}</strong></td>
-                    <td>${r.rate}${lineNet > 0 ? `<br><small style="color:var(--if-muted);">₹${lineNet.toFixed(0)}</small>` : ''}</td>
+                    <td>${formatItemQtyHTML(r)}</td>
+                    <td>${rateNum > 0 ? `${rateNum}${lineNet > 0 ? `<br><small style="color:var(--if-muted);">₹${lineNet.toFixed(0)}</small>` : ''}` : '-'}</td>
                     <td>${IF.esc(r.disc || '-')}</td>
                     <td>${IF.esc(r.fold)}</td>
                     <td><strong>${IF.esc(r.cancel)}</strong></td>
-                    <td style="text-align:center;"><button type="button" class="if-btn-del" style="padding:2px 6px;" onclick="IF.ofDelRow(${i})">✕</button></td>
+                    <td style="text-align:center; white-space:nowrap;">
+                        <button type="button" class="if-btn" style="padding:2px 6px;" onclick="event.stopPropagation(); IF.ofEditRow(${i})">✏️</button>
+                        <button type="button" class="if-btn-del" style="padding:2px 6px;" onclick="event.stopPropagation(); IF.ofDelRow(${i})">✕</button>
+                    </td>
                 </tr>`;
-        }).join('') : `<tr><td colspan="8" style="text-align:center; padding:12px; color:var(--if-muted);">Item → Qnty → Unit (Pcs/Set/Bale) → Rate → Disc → Fold → Cancel Colors (Enter se add hoga)</td></tr>`;
+        }).join('') : `<tr><td colspan="8" style="text-align:center; padding:12px; color:var(--if-muted);">Item → Qnty → Unit (Set/Bale par Pcs option) → Rate (Optional) → Disc → Fold → Cancel Colors</td></tr>`;
     }
+
+    IF.ofEditRow = (i) => {
+        const r = s.batch[i];
+        if (!r) return;
+        s.editItemIdx = i;
+        const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+        setVal('of-cur-name', r.name || '');
+        setVal('of-cur-qty', r.qty || '');
+        setVal('of-cur-unit', r.unit || 'Pcs');
+        setVal('of-cur-pcs', r.pcsPerUnit || '');
+        setVal('of-cur-rate', IF.num(r.rate) > 0 ? r.rate : '');
+        setVal('of-cur-disc', r.disc || '');
+        setVal('of-cur-fold', r.fold || 'Box Fold');
+        setVal('of-cur-cancel', (r.cancel && r.cancel !== '-') ? r.cancel : '');
+        syncUnitPcsBox();
+        syncItemEditBtn();
+        renderBatchTable();
+        IF.focusField('of-cur-name');
+    };
+
+    IF.ofCancelItemEdit = () => {
+        s.editItemIdx = -1;
+        clearItemInputs();
+        renderBatchTable();
+        IF.focusField('of-cur-name');
+    };
 
     IF.ofAddBatchItem = () => {
         const nmEl = document.getElementById('of-cur-name');
         const qtEl = document.getElementById('of-cur-qty');
         const unEl = document.getElementById('of-cur-unit');
+        const pcEl = document.getElementById('of-cur-pcs');
         const rtEl = document.getElementById('of-cur-rate');
         const dsEl = document.getElementById('of-cur-disc');
         const flEl = document.getElementById('of-cur-fold');
@@ -421,33 +547,55 @@
         const name = DK().norm(nmEl?.value || '');
         const qty = Math.round(IF.num(qtEl?.value));
         const unit = String(unEl?.value || 'Pcs').trim() || 'Pcs';
+        const pcsPerUnit = (unit === 'Set' || unit === 'Bale') && Math.round(IF.num(pcEl?.value)) > 0
+            ? Math.round(IF.num(pcEl?.value))
+            : '';
         if (!name) { IF.toast('⚠️ Item / Design naam bharein!'); return IF.focusField('of-cur-name'); }
         if (qty <= 0) { IF.toast('⚠️ Qnty (> 0) bharein!'); return IF.focusField('of-cur-qty'); }
 
+        const rateVal = Math.max(0, IF.num(rtEl?.value));
         const discVal = (dsEl?.value || '').trim();
         const foldVal = (flEl?.value || 'Box Fold').trim();
         const cancelVal = (cnEl?.value || '-').trim() || '-';
-        const existing = s.batch.findIndex((b) => b.name === name && (b.unit || 'Pcs') === unit && b.fold === foldVal && b.cancel === cancelVal && (b.disc || '') === discVal);
-        if (existing >= 0) {
-            s.batch[existing].qty = IF.num(s.batch[existing].qty) + qty;
-            if (IF.num(rtEl?.value) > 0) s.batch[existing].rate = IF.num(rtEl?.value);
-        } else {
-            s.batch.push({ name, qty, unit, rate: Math.max(0, IF.num(rtEl?.value)), disc: discVal, fold: foldVal, cancel: cancelVal });
+        const itemObj = { name, qty, unit, pcsPerUnit, rate: rateVal, disc: discVal, fold: foldVal, cancel: cancelVal };
+
+        if (s.editItemIdx >= 0 && s.batch[s.editItemIdx]) {
+            s.batch[s.editItemIdx] = itemObj;
+            s.editItemIdx = -1;
+            clearItemInputs();
+            renderBatchTable();
+            IF.toast(`✅ Updated: ${name} (${formatItemQtyText(itemObj)})`);
+            return IF.focusField('of-cur-name');
         }
 
-        nmEl.value = '';
-        qtEl.value = '';
-        rtEl.value = '';
-        dsEl.value = '';
-        flEl.value = document.getElementById('of-fold')?.value || 'Box Fold';
-        cnEl.value = '';
+        const existing = s.batch.findIndex((b) =>
+            b.name === name &&
+            (b.unit || 'Pcs') === unit &&
+            String(b.pcsPerUnit || '') === String(pcsPerUnit) &&
+            b.fold === foldVal &&
+            b.cancel === cancelVal &&
+            (b.disc || '') === discVal
+        );
+        if (existing >= 0) {
+            s.batch[existing].qty = IF.num(s.batch[existing].qty) + qty;
+            if (rateVal > 0) s.batch[existing].rate = rateVal;
+        } else {
+            s.batch.push(itemObj);
+        }
 
+        clearItemInputs();
         renderBatchTable();
-        IF.toast(`✅ Added: ${name} (${qty} ${unit}) — Agla item daalein ya [Ctrl+Enter]`);
+        IF.toast(`✅ Added: ${name} (${formatItemQtyText(itemObj)})`);
         IF.focusField('of-cur-name');
     };
 
-    IF.ofDelRow = (i) => { s.batch.splice(i, 1); renderBatchTable(); IF.focusField('of-cur-name'); };
+    IF.ofDelRow = (i) => {
+        if (s.editItemIdx === i) { s.editItemIdx = -1; clearItemInputs(); }
+        else if (s.editItemIdx > i) { s.editItemIdx -= 1; }
+        s.batch.splice(i, 1);
+        renderBatchTable();
+        IF.focusField('of-cur-name');
+    };
 
     function renderForm(focusId = 'of-firm', ord = null) {
         const firms = DK().getSync(DK().KEYS.FIRMS);
@@ -455,6 +603,7 @@
         const orders = DK().getSync(DK().KEYS.ORDERS);
         const designOpts = DK().getSellableDesignOptions();
         const fObj = s.selFirmId ? (firms.find((x) => x.id === s.selFirmId) || {}) : {};
+        const firmEmailVal = ord ? (ord.firmEmail ?? getFirmEmail(fObj)) : getFirmEmail(fObj);
         const nextNo = ord ? ord.no : getNextOrderNo();
 
         const headL = `
@@ -468,11 +617,15 @@
                 <div class="if-ord-hdr">
                     <div>
                         <input id="of-firm" value="${IF.esc(ord ? (ord.firmName || fObj.name || '') : '')}" placeholder="Apni Firm chunein (Side List)..." style="border:none;border-bottom:1.5px dashed var(--if-primary);border-radius:0;font-size:16px;font-weight:800;color:var(--if-primary);background:transparent;width:270px;" autocomplete="off">
-                        <div id="of-firm-info" style="font-size:10.5px;color:var(--if-muted);font-weight:700;margin-top:2px;">${ord && fObj.name ? IF.esc(`GSTIN: ${fObj.gst || '-'} · ${fObj.address || ''}`) : 'Side List se Apni Firm chunein'}</div>
+                        <div id="of-firm-info" style="font-size:10.5px;color:var(--if-muted);font-weight:700;margin-top:2px;">${ord && fObj.name ? IF.esc(`GSTIN: ${fObj.gst || '-'} · ${[fObj.address, fObj.city].filter(Boolean).join(', ')}`) : 'Side List se Apni Firm chunein'}</div>
                     </div>
                     <div style="text-align:right;">
                         <strong style="font-size:14.5px;color:var(--if-primary);letter-spacing:0.6px;">ORDER FORM ${ord ? '(EDIT)' : ''}</strong>
                         <div id="of-firm-ph" style="font-size:10.5px;color:var(--if-muted);font-weight:700;">${ord && fObj.mob ? 'Mob: ' + IF.esc(fObj.mob) : ''}</div>
+                        <div style="display:flex;align-items:center;justify-content:flex-end;gap:4px;margin-top:2px;">
+                            <small style="font-size:10.5px;color:var(--if-primary);font-weight:700;">Email:</small>
+                            <input id="of-firm-email" type="email" value="${IF.esc(firmEmailVal)}" placeholder="firm@email.com" style="border:none;border-bottom:1px dashed var(--if-gold);border-radius:0;font-size:11px;font-weight:600;color:var(--if-text);background:transparent;padding:1px 3px;width:190px;text-align:right;">
+                        </div>
                     </div>
                 </div>
 
@@ -497,16 +650,20 @@
                             <div><label>Item / Design</label><input id="of-cur-name" placeholder="Design..." autocomplete="off"></div>
                             <div><label>Qnty</label><input id="of-cur-qty" type="number" min="1" placeholder="0"></div>
                             <div><label>Unit</label><select id="of-cur-unit"><option value="Pcs">Pcs</option><option value="Set">Set</option><option value="Bale">Bale</option></select></div>
-                            <div><label>Rate</label><input id="of-cur-rate" type="number" min="0" placeholder="0"></div>
+                            <div><label id="of-cur-pcs-lbl">Pcs/Unit</label><input id="of-cur-pcs" type="number" min="1" placeholder="-"></div>
+                            <div><label>Rate (Opt)</label><input id="of-cur-rate" type="number" min="0" placeholder="Opt"></div>
                             <div><label>Disc (% / ₹)</label><input id="of-cur-disc" placeholder="5% / 20" autocomplete="off"></div>
                             <div><label>Fold</label><input id="of-cur-fold" value="${IF.esc(ord?.fold || 'Box Fold')}"></div>
                             <div><label>Cancel Colors</label><input id="of-cur-cancel" placeholder="Red, Green, Blue..." autocomplete="off"></div>
-                            <button type="button" id="of-add-btn" class="if-btn-gold" style="padding:7px 11px;font-size:11.5px;white-space:nowrap;" onclick="IF.ofAddBatchItem()">+ Add</button>
+                            <div style="display:flex;gap:4px;">
+                                <button type="button" id="of-add-btn" class="if-btn-gold" style="padding:7px 10px;font-size:11.5px;white-space:nowrap;" onclick="IF.ofAddBatchItem()">+ Add</button>
+                                <button type="button" id="of-cancel-item-btn" class="if-btn" style="display:none;padding:7px 8px;font-size:11.5px;" onclick="IF.ofCancelItemEdit()" title="Cancel Item Edit">✕</button>
+                            </div>
                         </div>
 
                         <div style="max-height:240px;overflow-y:auto;">
                             <table class="if-ord-tbl">
-                                <thead><tr><th style="width:36px;">S.No</th><th>Particulars</th><th style="width:82px;">Qnty</th><th style="width:68px;">Rate</th><th style="width:58px;">Disc</th><th style="width:74px;">Fold</th><th style="width:155px;">Cancel</th><th style="width:36px;">Del</th></tr></thead>
+                                <thead><tr><th style="width:34px;">S.No</th><th>Particulars</th><th style="width:118px;">Qnty / Pcs</th><th style="width:65px;">Rate</th><th style="width:55px;">Disc</th><th style="width:72px;">Fold</th><th style="width:150px;">Cancel</th><th style="width:64px;">Edit/Del</th></tr></thead>
                                 <tbody id="of-items-tb"></tbody>
                             </table>
                         </div>
@@ -529,6 +686,7 @@
                         <div class="if-ord-box"><label>Box / Paper / No Box</label><input id="of-pack" value="${IF.esc(ord?.pack || 'Box')}" autocomplete="off"></div>
                         <div class="if-ord-box"><label>Fold</label><input id="of-fold" value="${IF.esc(ord?.fold || 'Box Fold')}" autocomplete="off"></div>
                         <div class="if-ord-box"><label>Bill Disc (% / ₹)</label><input id="of-disc" value="${IF.esc(ord?.billDisc || '')}" placeholder="e.g. 5% or 500" oninput="IF.ofRefreshTotals()"></div>
+                        <div class="if-ord-box"><label>Total Rate (Optional)</label><input id="of-tot-rate" type="number" min="0" value="${IF.esc(ord?.totalRate || '')}" placeholder="Optional" oninput="IF.ofRefreshTotals()"></div>
                         <div class="if-ord-box" style="border-bottom:none;"><label>Remarks</label><input id="of-rem" value="${IF.esc(ord?.remarks || '')}" placeholder="Enter = Save"></div>
                     </div>
                 </div>
@@ -537,7 +695,7 @@
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:10px;flex-wrap:wrap;">
                 <div style="display:flex;gap:8px;align-items:center;">
                     ${ord ? `<button type="button" class="if-btn-del" onclick="IF.ofDeleteOrder('${IF.esc(ord.id)}')">🗑️ Delete Order</button>` : ''}
-                    <small style="color:var(--if-muted);font-weight:700;">Disc tip: % lagayein (5%) ya seedha ₹ likhein (20 / 500)</small>
+                    <small style="color:var(--if-muted);font-weight:700;">Tip: Kisi bhi item par click / ✏️ karke edit kar sakte hain · Rate optional hai</small>
                 </div>
                 <div style="display:flex;gap:8px;">
                     <button type="button" class="if-btn" onclick="IF.ofPrintBook()">🖨️ Print A4 Form</button>
@@ -559,16 +717,25 @@
 
         IF.renderShell(headL, left, '[Enter] Agla Box · [Shift+Enter] Pichhla · [Ctrl+Enter] Save · [Esc] Back');
         setWideMode(true);
+        syncUnitPcsBox();
+        syncItemEditBtn();
         renderBatchTable();
 
-        const batchIds = ['of-cur-name', 'of-cur-qty', 'of-cur-unit', 'of-cur-rate', 'of-cur-disc', 'of-cur-fold', 'of-cur-cancel'];
+        document.getElementById('of-cur-unit')?.addEventListener('change', syncUnitPcsBox);
+
+        const batchIds = ['of-cur-name', 'of-cur-qty', 'of-cur-unit', 'of-cur-pcs', 'of-cur-rate', 'of-cur-disc', 'of-cur-fold', 'of-cur-cancel'];
         const focusOrder = [
-            'of-firm', 'of-party', 'of-party-addr', 'of-party-mob',
+            'of-firm', 'of-firm-email', 'of-party', 'of-party-addr', 'of-party-mob',
             ...batchIds,
-            'of-no', 'of-date', 'of-tin', 'of-marka', 'of-tr', 'of-agent', 'of-pack', 'of-fold', 'of-disc', 'of-rem'
+            'of-no', 'of-date', 'of-tin', 'of-marka', 'of-tr', 'of-agent', 'of-pack', 'of-fold', 'of-disc', 'of-tot-rate', 'of-rem'
         ];
 
         IF.onCustomFieldEnter = (id) => {
+            if (id === 'of-cur-unit') {
+                const u = document.getElementById('of-cur-unit')?.value || 'Pcs';
+                IF.focusField(u === 'Set' || u === 'Bale' ? 'of-cur-pcs' : 'of-cur-rate');
+                return true;
+            }
             if (id === 'of-cur-cancel') { IF.ofAddBatchItem(); return true; }
             return false;
         };
@@ -580,7 +747,7 @@
                     title: `List of Firms (${firms.length})`,
                     noAutoHighlight: firms.length === 0,
                     getItems: (q) => firms.filter((f) => !q || f.name.toLowerCase().includes(q.toLowerCase()))
-                        .map((f) => ({ id: f.id, label: f.name, meta: f.city || f.gst || 'Firm', f })),
+                        .map((f) => ({ id: f.id, label: f.name, meta: f.city || f.gst || getFirmEmail(f) || 'Firm', f })),
                     onPick: (it) => { s.selFirmId = it.id; applyFirmToHeader(it.f); IF.focusField('of-party'); }
                 },
                 'of-party': {
@@ -621,7 +788,7 @@
                 }
             },
             defaultSide: () => IF.renderSide('Batch Summary', `${s.batch.length} Items`, s.batch.map((r) => ({
-                label: r.name, meta: `${r.qty} ${r.unit || 'Pcs'} · ₹${r.rate}${r.disc ? ` (-${r.disc})` : ''}`
+                label: r.name, meta: `${formatItemQtyText(r)}${IF.num(r.rate) > 0 ? ` · ₹${r.rate}` : ''}${r.disc ? ` (-${r.disc})` : ''}`
             })), false),
             onFinishForm: () => {
                 const curId = document.activeElement?.id || '';
@@ -703,6 +870,7 @@
                 id: ordId, no: ordNo, date: ordDate,
                 firmId: s.selFirmId,
                 firmName: DK().norm(document.getElementById('of-firm')?.value || ''),
+                firmEmail: (document.getElementById('of-firm-email')?.value || '').trim(),
                 partyId: finalPartyId, partyName: partyTxt,
                 partyAddress: document.getElementById('of-party-addr')?.value || '',
                 partyMob: document.getElementById('of-party-mob')?.value || '',
@@ -713,6 +881,7 @@
                 pack: document.getElementById('of-pack')?.value || 'Box',
                 fold: document.getElementById('of-fold')?.value || 'Box Fold',
                 billDisc: (document.getElementById('of-disc')?.value || '').trim(),
+                totalRate: (document.getElementById('of-tot-rate')?.value || '').trim(),
                 remarks: document.getElementById('of-rem')?.value || '',
                 status: finalStatus,
                 items: s.batch.map((r) => ({ ...r }))
@@ -729,7 +898,7 @@
                 IF.toast(`✅ Order #${ordNo} (${s.batch.length} items) Save Ho Gaya!`);
             }
 
-            s.editOrderId = ''; s.selFirmId = ''; s.selPartyId = ''; s.batch = [];
+            s.editOrderId = ''; s.editItemIdx = -1; s.selFirmId = ''; s.selPartyId = ''; s.batch = [];
             if (typeof s.externalBack === 'function') {
                 setWideMode(false);
                 const cb = s.externalBack; s.externalBack = null; cb();
@@ -760,6 +929,7 @@
             try {
                 await DK().setAsync(DK().KEYS.ORDERS, DK().getSync(DK().KEYS.ORDERS).filter((o) => o.id !== ordId));
                 if (s.editOrderId === ordId) s.editOrderId = '';
+                s.editItemIdx = -1;
                 s.batch = [];
                 IF.toast(`🗑️ Order #${target.no} Delete Ho Gaya!`);
                 if (typeof s.externalBack === 'function') {
@@ -775,8 +945,9 @@
 
     function buildOrderA4HTML(data) {
         const fObj = DK().getSync(DK().KEYS.FIRMS).find((x) => x.id === data.firmId || DK().norm(x.name) === DK().norm(data.firmName)) || {};
-        const tot = calcOrderTotals(data.items || [], data.billDisc);
-        const showAmt = tot.gross > 0;
+        const emailVal = data.firmEmail || getFirmEmail(fObj);
+        const tot = calcOrderTotals(data.items || [], data.billDisc, data.totalRate);
+        const showAmt = tot.netTotal > 0 || tot.gross > 0;
         return `<html><head><title>Order #${IF.esc(data.no || '-')}</title><style>
             @page { size: A4 portrait; margin: 10mm; }
             body { font-family: Inter, Arial, sans-serif; margin: 0; color: #111; }
@@ -798,22 +969,24 @@
                     <div style="text-align:right;">
                         <strong style="color:#5A2E3C; font-size:15px;">ORDER FORM</strong>
                         <div style="font-size:11.5px; margin-top:3px;">Mob: ${IF.esc(fObj.mob || '-')}</div>
+                        ${emailVal ? `<div style="font-size:11px; margin-top:2px;">Email: ${IF.esc(emailVal)}</div>` : ''}
                     </div>
                 </div>
                 <div class="gr">
                     <div class="mn">
                         <div class="sb"><b>M/s.:</b> ${IF.esc(data.partyName || '-')}<br><small>${IF.esc(data.partyAddress || '-')} | Mob: ${IF.esc(data.partyMob || '-')}</small></div>
                         <table>
-                            <thead><tr><th style="width:34px;">S.No</th><th>Particulars</th><th style="width:72px;">Qnty</th><th style="width:52px;">Rate</th><th style="width:52px;">Disc</th><th style="width:68px;">Fold</th><th style="width:110px;">Cancel</th>${showAmt ? '<th style="width:68px;text-align:right;">Amt</th>' : ''}</tr></thead>
+                            <thead><tr><th style="width:32px;">S.No</th><th>Particulars</th><th style="width:94px;">Qnty / Pcs</th><th style="width:50px;">Rate</th><th style="width:48px;">Disc</th><th style="width:66px;">Fold</th><th style="width:105px;">Cancel</th>${showAmt ? '<th style="width:66px;text-align:right;">Amt</th>' : ''}</tr></thead>
                             <tbody>${(data.items || []).map((r, i) => {
-                                const lg = IF.num(r.qty) * IF.num(r.rate);
+                                const rt = IF.num(r.rate);
+                                const lg = IF.num(r.qty) * rt;
                                 const ln = Math.max(0, lg - parseDiscAmt(r.disc, lg, r.qty, true));
-                                return `<tr><td>${i + 1}</td><td><b>${IF.esc(r.name)}</b></td><td><b>${r.qty} ${IF.esc(r.unit || 'Pcs')}</b></td><td>${r.rate}</td><td>${IF.esc(r.disc || '-')}</td><td>${IF.esc(r.fold)}</td><td><b>${IF.esc(r.cancel)}</b></td>${showAmt ? `<td style="text-align:right;">₹${ln.toFixed(0)}</td>` : ''}</tr>`;
+                                return `<tr><td>${i + 1}</td><td><b>${IF.esc(r.name)}</b></td><td>${formatItemQtyHTML(r)}</td><td>${rt > 0 ? rt : '-'}</td><td>${IF.esc(r.disc || '-')}</td><td>${IF.esc(r.fold)}</td><td><b>${IF.esc(r.cancel)}</b></td>${showAmt ? `<td style="text-align:right;">${ln > 0 ? `₹${ln.toFixed(0)}` : '-'}</td>` : ''}</tr>`;
                             }).join('')}</tbody>
                             <tfoot>
-                                <tr><th colspan="2">TOTAL (${(data.items || []).length} Items)</th><th colspan="5">${IF.esc(tot.unitSummary)}</th>${showAmt ? `<th style="text-align:right;">₹${tot.subTotal.toFixed(0)}</th>` : ''}</tr>
+                                <tr><th colspan="2">TOTAL (${(data.items || []).length} Items)</th><th colspan="5">${IF.esc(tot.unitSummary)}</th>${showAmt ? `<th style="text-align:right;">${tot.subTotal > 0 ? `₹${tot.subTotal.toFixed(0)}` : '-'}</th>` : ''}</tr>
                                 ${data.billDisc ? `<tr><th colspan="${showAmt ? 7 : 6}" style="text-align:right;">Less Bill Discount (${IF.esc(data.billDisc)}):</th>${showAmt ? `<th style="text-align:right;">- ₹${tot.billDiscAmt.toFixed(0)}</th>` : ''}</tr>` : ''}
-                                ${showAmt && data.billDisc ? `<tr><th colspan="7" style="text-align:right;">NET ORDER AMOUNT:</th><th style="text-align:right;">₹${tot.netTotal.toFixed(0)}</th></tr>` : ''}
+                                ${showAmt && (data.billDisc || tot.manualNum > 0) ? `<tr><th colspan="7" style="text-align:right;">TOTAL RATE / NET AMOUNT:</th><th style="text-align:right;">₹${tot.netTotal.toFixed(0)}</th></tr>` : ''}
                             </tfoot>
                         </table>
                     </div>
@@ -825,6 +998,7 @@
                         <div class="sb"><b>Agent:</b> ${IF.esc(data.agent || '-')}</div>
                         <div class="sb"><b>Pack:</b> ${IF.esc(data.pack || '-')} &nbsp;|&nbsp; <b>Fold:</b> ${IF.esc(data.fold || '-')}</div>
                         ${data.billDisc ? `<div class="sb"><b>Bill Disc:</b> ${IF.esc(data.billDisc)}</div>` : ''}
+                        ${tot.manualNum > 0 ? `<div class="sb"><b>Total Rate:</b> ₹${tot.manualNum.toFixed(0)}</div>` : ''}
                         <div class="sb" style="border-bottom:none;"><b>Remarks:</b> ${IF.esc(data.remarks || '-')}</div>
                     </div>
                 </div>
@@ -848,6 +1022,7 @@
         const html = buildOrderA4HTML({
             firmId: s.selFirmId,
             firmName: document.getElementById('of-firm')?.value,
+            firmEmail: (document.getElementById('of-firm-email')?.value || '').trim(),
             partyName: document.getElementById('of-party')?.value,
             partyAddress: document.getElementById('of-party-addr')?.value,
             partyMob: document.getElementById('of-party-mob')?.value,
@@ -860,6 +1035,7 @@
             pack: document.getElementById('of-pack')?.value,
             fold: document.getElementById('of-fold')?.value,
             billDisc: (document.getElementById('of-disc')?.value || '').trim(),
+            totalRate: (document.getElementById('of-tot-rate')?.value || '').trim(),
             remarks: document.getElementById('of-rem')?.value,
             items: s.batch
         });
@@ -984,7 +1160,13 @@
             if (tb) {
                 tb.innerHTML = pg.rows.length ? pg.rows.map((o, i) => {
                     const prog = DK().getOrderProgress(o);
-                    const detail = prog.items.map((x, idx) => `<div><strong>${IF.esc(x.name)}</strong>: Ord <b>${x.ordered} ${IF.esc(o.items?.[idx]?.unit || 'Pcs')}</b> | <span style="color:#15803d;">Gaya ${x.sent}</span> | <span style="color:#b91c1c;">Baki ${x.baki}</span></div>`).join('');
+                    const detail = prog.items.map((x, idx) => {
+                        const it = o.items?.[idx] || {};
+                        const u = it.unit || 'Pcs';
+                        const ppu = Math.round(IF.num(it.pcsPerUnit));
+                        const pTag = ((u === 'Set' || u === 'Bale') && ppu > 0) ? ` (${ppu}/u)` : '';
+                        return `<div><strong>${IF.esc(x.name)}</strong>: Ord <b>${x.ordered} ${IF.esc(u)}</b><small>${IF.esc(pTag)}</small> | <span style="color:#15803d;">Gaya ${x.sent}</span> | <span style="color:#b91c1c;">Baki ${x.baki}</span></div>`;
+                    }).join('');
                     const chHTML = prog.challans.map((c) => `<div style="font-size:11px;color:var(--if-muted);">🚚 Ch #${IF.esc(c.no)} (${IF.fmtDate(c.date)})</div>`).join('');
                     const canCh = s.repStatus === 'Pending' && typeof IF.loadOrderInChallan === 'function';
                     return `
