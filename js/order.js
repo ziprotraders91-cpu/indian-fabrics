@@ -3,6 +3,7 @@
 
     const IF = window.IF = window.IF || {};
     const DK = () => IF._DK;
+    const IMG_STORE_KEY = 'if_design_images';
 
     const s = {
         view: 'choice', // 'choice' | 'form' | 'register'
@@ -14,6 +15,9 @@
         selPartyId: '',
         selFirmId: '',
         batch: [],
+        designImages: {},
+        pendingEntryPhoto: '',
+        photoUploadTarget: 'entry', // 'entry' | number (row index)
         isSaving: false,
         lastSaveTime: 0,
         isDeleting: false,
@@ -33,6 +37,195 @@
         if (!f || typeof f !== 'object') return '';
         return String(f.email || f.emailId || f.mail || '').trim();
     }
+
+    function normImgKey(name) {
+        return DK().norm(name || '');
+    }
+
+    async function loadDesignImages() {
+        try {
+            const raw = await IFDB.get(IMG_STORE_KEY);
+            s.designImages = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? { ...raw } : {};
+        } catch (err) {
+            console.error('[order:loadDesignImages]', err);
+            s.designImages = {};
+        }
+    }
+
+    async function saveDesignImage(designName, dataUrl) {
+        const key = normImgKey(designName);
+        if (!key) return;
+        if (dataUrl) s.designImages[key] = dataUrl;
+        else delete s.designImages[key];
+        try {
+            await IFDB.set(IMG_STORE_KEY, { ...s.designImages });
+        } catch (err) {
+            console.error('[order:saveDesignImage]', err);
+            IF.toast('⚠️ Photo save karne me error aaya');
+        }
+    }
+
+    function getItemPhoto(item) {
+        if (!item) return '';
+        const key = normImgKey(item.name);
+        return (key && s.designImages[key]) ? s.designImages[key] : (item.photo || '');
+    }
+
+    function compressImageFile(file, maxSize = 620, quality = 0.72) {
+        return new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = (ev) => {
+                const img = new Image();
+                img.onload = () => {
+                    let w = img.width, h = img.height;
+                    if (w > maxSize || h > maxSize) {
+                        if (w >= h) { h = Math.round((h * maxSize) / w); w = maxSize; }
+                        else { w = Math.round((w * maxSize) / h); h = maxSize; }
+                    }
+                    const canvas = document.createElement('canvas');
+                    canvas.width = w;
+                    canvas.height = h;
+                    canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+                    resolve(canvas.toDataURL('image/jpeg', quality));
+                };
+                img.onerror = () => reject(new Error('Photo read nahi ho payi'));
+                img.src = ev.target.result;
+            };
+            reader.onerror = () => reject(new Error('File read fail'));
+            reader.readAsDataURL(file);
+        });
+    }
+
+    function ensurePhotoModalAndPickers() {
+        if (!document.getElementById('of-cam-picker')) {
+            const cam = document.createElement('input');
+            cam.id = 'of-cam-picker';
+            cam.type = 'file';
+            cam.accept = 'image/*';
+            cam.setAttribute('capture', 'environment');
+            cam.style.display = 'none';
+            cam.addEventListener('change', handlePhotoPicked);
+            document.body.appendChild(cam);
+        }
+        if (!document.getElementById('of-file-picker')) {
+            const gal = document.createElement('input');
+            gal.id = 'of-file-picker';
+            gal.type = 'file';
+            gal.accept = 'image/*';
+            gal.style.display = 'none';
+            gal.addEventListener('change', handlePhotoPicked);
+            document.body.appendChild(gal);
+        }
+        if (!document.getElementById('of-photo-modal')) {
+            const modal = document.createElement('div');
+            modal.id = 'of-photo-modal';
+            modal.className = 'if-ord-pmodal';
+            modal.innerHTML = `
+                <div class="if-ord-pcard">
+                    <h3 id="of-pm-title">Saree Photo</h3>
+                    <small>Camera se click karein ya Gallery se upload karein</small>
+                    <div id="of-pm-prev" style="margin-bottom:10px; display:none;">
+                        <img id="of-pm-img" src="" alt="Preview" style="max-width:100%; max-height:170px; border-radius:8px; border:1.5px solid var(--if-gold); object-fit:contain;">
+                    </div>
+                    <div class="if-ord-pbtns">
+                        <button type="button" class="if-btn-gold" onclick="IF.ofTriggerPhotoInput('of-cam-picker')">📸 Camera se Click Karein</button>
+                        <button type="button" class="if-btn" onclick="IF.ofTriggerPhotoInput('of-file-picker')">🖼️ Gallery / File se Upload Karein</button>
+                        <button type="button" id="of-pm-del" class="if-btn-del" style="display:none;" onclick="IF.ofRemoveTargetPhoto()">🗑️ Photo Hatayein</button>
+                        <button type="button" class="if-btn" style="background:#fff;" onclick="IF.ofClosePhotoChoice()">✕ Cancel [Esc]</button>
+                    </div>
+                </div>
+            `;
+            modal.addEventListener('click', (e) => { if (e.target === modal) IF.ofClosePhotoChoice(); });
+            document.body.appendChild(modal);
+        }
+    }
+
+    async function handlePhotoPicked(e) {
+        const inp = e.target;
+        const file = inp?.files?.[0];
+        IF.ofClosePhotoChoice();
+        if (!file) return;
+        try {
+            const dataUrl = await compressImageFile(file);
+            if (s.photoUploadTarget === 'entry') {
+                s.pendingEntryPhoto = dataUrl;
+                const nm = normImgKey(document.getElementById('of-cur-name')?.value || '');
+                if (nm) await saveDesignImage(nm, dataUrl);
+                syncEntryPhotoBtn();
+                IF.toast('📷 Photo ready!');
+            } else if (typeof s.photoUploadTarget === 'number' && s.batch[s.photoUploadTarget]) {
+                const item = s.batch[s.photoUploadTarget];
+                await saveDesignImage(item.name, dataUrl);
+                renderBatchTable();
+                IF.toast(`📷 [${item.name}] par photo lag gayi!`);
+            }
+        } catch (err) {
+            console.error('[order:photo]', err);
+            IF.toast(`⚠️ ${err?.message || 'Photo error'}`);
+        } finally {
+            if (inp) inp.value = '';
+        }
+    }
+
+    IF.ofOpenPhotoChoice = (target) => {
+        ensurePhotoModalAndPickers();
+        s.photoUploadTarget = target;
+        const modal = document.getElementById('of-photo-modal');
+        const title = document.getElementById('of-pm-title');
+        const prevWrap = document.getElementById('of-pm-prev');
+        const prevImg = document.getElementById('of-pm-img');
+        const delBtn = document.getElementById('of-pm-del');
+        if (!modal) return;
+
+        let curImg = '';
+        if (target === 'entry') {
+            const nm = (document.getElementById('of-cur-name')?.value || '').trim();
+            title.textContent = nm ? `Photo: ${nm}` : 'Saree Photo (Entry)';
+            curImg = s.pendingEntryPhoto || (nm ? (s.designImages[normImgKey(nm)] || '') : '');
+        } else if (typeof target === 'number' && s.batch[target]) {
+            title.textContent = `Photo: ${s.batch[target].name}`;
+            curImg = getItemPhoto(s.batch[target]);
+        }
+
+        if (curImg) {
+            prevImg.src = curImg;
+            prevWrap.style.display = '';
+            delBtn.style.display = '';
+        } else {
+            prevImg.src = '';
+            prevWrap.style.display = 'none';
+            delBtn.style.display = 'none';
+        }
+        modal.style.display = 'flex';
+    };
+
+    IF.ofClosePhotoChoice = () => {
+        const modal = document.getElementById('of-photo-modal');
+        if (modal) modal.style.display = 'none';
+    };
+
+    IF.ofTriggerPhotoInput = (id) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.value = '';
+        el.click();
+    };
+
+    IF.ofRemoveTargetPhoto = async () => {
+        if (s.photoUploadTarget === 'entry') {
+            s.pendingEntryPhoto = '';
+            const nm = normImgKey(document.getElementById('of-cur-name')?.value || '');
+            if (nm && s.designImages[nm]) await saveDesignImage(nm, '');
+            syncEntryPhotoBtn();
+        } else if (typeof s.photoUploadTarget === 'number' && s.batch[s.photoUploadTarget]) {
+            const item = s.batch[s.photoUploadTarget];
+            delete item.photo;
+            await saveDesignImage(item.name, '');
+            renderBatchTable();
+        }
+        IF.ofClosePhotoChoice();
+        IF.toast('🗑️ Photo hata di gayi');
+    };
 
     function getEffectiveBillingQty(it) {
         const q = IF.num(it?.qty);
@@ -127,8 +320,8 @@
             .if-ord-main { border-right: 1.5px solid var(--if-primary); display: flex; flex-direction: column; min-width: 0; }
             .if-ord-ms { padding: 7px 10px; border-bottom: 1.5px solid var(--if-primary); display: flex; align-items: center; gap: 8px; background: #fffdfb; }
             .if-ord-ms input { flex: 1; border: none; border-bottom: 1.5px dashed var(--if-primary); border-radius: 0; font-size: 13.5px; font-weight: 800; background: transparent; padding: 4px; }
-            .if-ord-entry { padding: 8px; background: var(--if-cream); border-bottom: 1.5px solid var(--if-primary); display: grid; grid-template-columns: 1.2fr 68px 0.62fr 0.56fr 0.6fr 0.9fr 1.28fr auto; gap: 6px; align-items: end; }
-            .if-ord-entry.has-pcs { grid-template-columns: 1.1fr 66px 0.58fr 0.62fr 0.52fr 0.56fr 0.85fr 1.18fr auto; }
+            .if-ord-entry { padding: 8px; background: var(--if-cream); border-bottom: 1.5px solid var(--if-primary); display: grid; grid-template-columns: 1.15fr 66px 0.58fr 0.54fr 0.58fr 0.85fr 1.18fr auto; gap: 6px; align-items: end; }
+            .if-ord-entry.has-pcs { grid-template-columns: 1.05fr 64px 0.54fr 0.6fr 0.5fr 0.54fr 0.8fr 1.1fr auto; }
             .if-ord-entry label { display: block; font-size: 10px; font-weight: 800; color: var(--if-primary); margin-bottom: 2px; white-space: nowrap; }
             .if-ord-entry input, .if-ord-entry select { width: 100%; padding: 6px 7px; font-size: 12px; }
             .if-ord-entry input[type=number]::-webkit-inner-spin-button,
@@ -136,8 +329,11 @@
             .if-ord-entry input[type=number] { -moz-appearance: textfield; }
             .if-ord-tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
             .if-ord-tbl th { background: var(--if-cream); color: var(--if-primary); border-bottom: 1.5px solid var(--if-primary); border-right: 1px solid rgba(176,138,93,0.4); padding: 6px; font-weight: 800; text-align: left; }
-            .if-ord-tbl td { border-bottom: 1px solid var(--if-border); border-right: 1px solid var(--if-border); padding: 5px 6px; }
+            .if-ord-tbl td { border-bottom: 1px solid var(--if-border); border-right: 1px solid var(--if-border); padding: 5px 6px; vertical-align: middle; }
             .if-ord-tbl tr.editing { background: var(--if-gold-bg); }
+            .if-ord-thumb { width: 34px; height: 34px; object-fit: cover; border-radius: 5px; border: 1px solid var(--if-gold); cursor: pointer; display: block; }
+            .if-ord-pbtn { padding: 6px 8px; font-size: 12px; border: 1px solid var(--if-gold); background: #fff; border-radius: 7px; cursor: pointer; font-weight: 800; }
+            .if-ord-pbtn.has-img { background: #dcfce7; border-color: #16a34a; color: #166534; }
             .if-ord-side { background: #fffdfb; display: flex; flex-direction: column; }
             .if-ord-box { border-bottom: 1px solid rgba(176,138,93,0.45); padding: 5px 8px; }
             .if-ord-box label { display: block; font-size: 10.5px; font-weight: 800; color: var(--if-primary); margin-bottom: 2px; }
@@ -147,6 +343,12 @@
             .if-ord-2 > div:first-child { border-right: 1px solid rgba(176,138,93,0.45); }
             .if-ord-2 label { display: block; font-size: 10.5px; font-weight: 800; color: var(--if-primary); margin-bottom: 2px; }
             .if-ord-2 input { width: 100%; padding: 5px 6px; font-size: 12px; border-radius: 5px; }
+            .if-ord-pmodal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.55); z-index: 9999; align-items: center; justify-content: center; padding: 16px; }
+            .if-ord-pcard { background: #fff; border: 2px solid var(--if-primary); border-radius: 14px; padding: 18px; max-width: 340px; width: 100%; box-shadow: 0 14px 36px rgba(0,0,0,0.28); text-align: center; }
+            .if-ord-pcard h3 { margin: 0 0 4px; color: var(--if-primary); font-size: 16px; }
+            .if-ord-pcard small { display: block; color: var(--if-muted); margin-bottom: 12px; }
+            .if-ord-pbtns { display: flex; flex-direction: column; gap: 8px; }
+            .if-ord-pbtns button { width: 100%; padding: 10px 12px; font-size: 13px; }
             @media (max-width: 960px) {
                 .if-ord-grid { grid-template-columns: 1fr; }
                 .if-ord-main { border-right: none; border-bottom: 1.5px solid var(--if-primary); }
@@ -170,6 +372,11 @@
 
     function bindEsc() {
         IF.onEsc = () => {
+            const pm = document.getElementById('of-photo-modal');
+            if (pm && pm.style.display === 'flex') {
+                IF.ofClosePhotoChoice();
+                return;
+            }
             if (s.view === 'form') {
                 if (s.editItemIdx >= 0) {
                     IF.ofCancelItemEdit();
@@ -200,12 +407,14 @@
 
     IF.openOrderForm = async (ordId = '', opts = {}) => {
         ensureOrderStyles();
-        try { await DK().preloadDukan(); }
+        ensurePhotoModalAndPickers();
+        try { await Promise.all([DK().preloadDukan(), loadDesignImages()]); }
         catch (err) { console.error('[order:openOrderForm]', err); IF.toast(`⚠️ Data load error: ${err?.message || 'Error'}`); }
         IF.screen = 'dk-order';
         IF.onCustomFieldEnter = null;
         s.externalBack = typeof opts.onBack === 'function' ? opts.onBack : null;
         s.editItemIdx = -1;
+        s.pendingEntryPhoto = '';
         bindEsc();
 
         if (ordId) {
@@ -244,6 +453,7 @@
         s.externalBack = null;
         s.editOrderId = '';
         s.editItemIdx = -1;
+        s.pendingEntryPhoto = '';
         if (idx === 0) {
             s.view = 'form';
             s.selFirmId = '';
@@ -262,6 +472,7 @@
         s.view = 'choice';
         s.editOrderId = '';
         s.editItemIdx = -1;
+        s.pendingEntryPhoto = '';
         s.fromRegister = false;
         s.externalBack = null;
         render();
@@ -282,7 +493,7 @@
             <div style="background:var(--if-cream); border:1px solid var(--if-gold); border-radius:10px; padding:12px 14px; margin-bottom:14px;">
                 <strong style="font-size:15px; color:var(--if-primary);">📝 Order Form Menu</strong>
                 <div style="font-size:12px; color:var(--if-muted); margin-top:2px;">
-                    Bina stock restriction ke naya Order lein (Unit → Qnty + Optional Pcs/Total Rate) ya Order Register dekhein
+                    Fast Order lein (Sticky Unit + Saree Photos + Normal/Photo A4 Print) ya Order Register dekhein
                 </div>
             </div>
             <button type="button" class="if-choice-btn ${s.choiceIdx === 0 ? 'active' : ''}" onclick="IF.ofOpenChoice(0)">
@@ -297,7 +508,7 @@
 
         IF.renderShell('<h2>Order Form</h2>', left, '[↑ ↓] Option · [Enter] Kholein · [O / R] Shortcut · [Esc] Gateway');
         IF.renderSide('Orders Summary', `${orders.length} Saved`, [
-            { label: 'Order Form', meta: 'Naya Order + A4 Print', active: s.choiceIdx === 0 },
+            { label: 'Order Form', meta: 'Normal + Photo A4 Print', active: s.choiceIdx === 0 },
             { label: 'Order Register', meta: `${orders.length} Saved`, active: s.choiceIdx === 1 },
             { label: 'Pending Orders', meta: `${pendCnt} Baki` },
             { label: 'Complete Orders', meta: `${compCnt} Done` }
@@ -347,7 +558,8 @@
                     const u = it.unit || 'Pcs';
                     const ppu = Math.round(IF.num(it.pcsPerUnit));
                     const pTxt = ((u === 'Set' || u === 'Bale') && ppu > 0) ? ` (1×${ppu})` : '';
-                    return { label: x.name, meta: `Gaya ${x.sent}/${x.ordered} ${u}${pTxt} · Baki ${x.baki}` };
+                    const hasPic = getItemPhoto(it) ? '📷 ' : '';
+                    return { label: `${hasPic}${x.name}`, meta: `Gaya ${x.sent}/${x.ordered} ${u}${pTxt} · Baki ${x.baki}` };
                 }),
                 ...prog.challans.map((c) => ({
                     label: `🚚 Ch #${c.no} (${IF.fmtDate(c.date)})`,
@@ -389,7 +601,8 @@
                             <td>${itemsHTML}${chHTML}</td>
                             <td style="white-space:nowrap; text-align:right;">
                                 <button type="button" class="if-btn" style="padding:3px 7px;font-size:11px;" onclick="event.stopPropagation(); IF.ofEditFromReg('${escId}')">✏️ Edit</button>
-                                <button type="button" class="if-btn" style="padding:3px 7px;font-size:11px;" onclick="event.stopPropagation(); IF.ofPrintSaved('${escId}')">🖨️ A4</button>
+                                <button type="button" class="if-btn" style="padding:3px 7px;font-size:11px;" onclick="event.stopPropagation(); IF.ofPrintSaved('${escId}','normal')">🖨️ A4</button>
+                                <button type="button" class="if-btn" style="padding:3px 7px;font-size:11px;" onclick="event.stopPropagation(); IF.ofPrintSaved('${escId}','photo')">🖼️ Photo</button>
                                 <button type="button" class="if-btn-del" style="padding:3px 7px;font-size:11px;" onclick="event.stopPropagation(); IF.ofDeleteOrder('${escId}')">🗑️ Del</button>
                                 ${canChallan ? `<button type="button" class="if-btn-gold" style="padding:3px 8px;font-size:11px;" onclick="event.stopPropagation(); IF.loadOrderInChallan('${IF.esc(o.partyId)}','${escId}')">Challan →</button>` : ''}
                             </td>
@@ -431,7 +644,7 @@
     }
 
     /* ========================================================================
-       3. WIDE ORDER FORM (UNIT -> QNTY + OPTIONAL PCS + EMPTY FOLD + OPT TOTAL)
+       3. WIDE ORDER FORM (STICKY UNIT + CAMERA/GALLERY + PHOTO PRINT)
     ======================================================================== */
     function applyFirmToHeader(f) {
         const nameEl = document.getElementById('of-firm');
@@ -446,7 +659,7 @@
         if (forEl) forEl.textContent = `For: ${f?.name || '-'}`;
     }
 
-    function syncUnitPcsBox() {
+    function syncUnitPcsBox(clearPcsIfNormal = false) {
         const entryBar = document.getElementById('of-entry-bar');
         const unEl = document.getElementById('of-cur-unit');
         const pcsWrap = document.getElementById('of-cur-pcs-wrap');
@@ -461,9 +674,18 @@
         if (isSetOrBale) {
             pcsEl.placeholder = u === 'Set' ? '10 / 12' : 'Pcs/Bale';
             if (pcsLbl) pcsLbl.textContent = `1 ${u} = Pcs (Opt)`;
-        } else {
+        } else if (clearPcsIfNormal) {
             pcsEl.value = '';
         }
+    }
+
+    function syncEntryPhotoBtn() {
+        const btn = document.getElementById('of-cur-photo-btn');
+        if (!btn) return;
+        const nm = normImgKey(document.getElementById('of-cur-name')?.value || '');
+        const has = Boolean(s.pendingEntryPhoto || (nm && s.designImages[nm]));
+        btn.classList.toggle('has-img', has);
+        btn.textContent = has ? '📷 ✓' : '📷';
     }
 
     function syncItemEditBtn() {
@@ -473,18 +695,22 @@
         if (cBtn) cBtn.style.display = s.editItemIdx >= 0 ? '' : 'none';
     }
 
-    function clearItemInputs() {
+    function clearItemInputs(keepStickyUnit = true) {
         const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
         setVal('of-cur-name', '');
-        setVal('of-cur-unit', 'Pcs');
         setVal('of-cur-qty', '');
-        setVal('of-cur-pcs', '');
+        if (!keepStickyUnit) {
+            setVal('of-cur-unit', 'Pcs');
+            setVal('of-cur-pcs', '');
+        }
         setVal('of-cur-rate', '');
         setVal('of-cur-disc', '');
         setVal('of-cur-fold', '');
         setVal('of-cur-cancel', '');
-        syncUnitPcsBox();
+        s.pendingEntryPhoto = '';
+        syncUnitPcsBox(!keepStickyUnit);
         syncItemEditBtn();
+        syncEntryPhotoBtn();
     }
 
     function renderBatchTable() {
@@ -507,9 +733,14 @@
             const lineGross = effQ * rateNum;
             const lineNet = Math.max(0, lineGross - parseDiscAmt(r.disc, lineGross, effQ, true));
             const isEd = i === s.editItemIdx;
+            const pic = getItemPhoto(r);
+            const photoCell = pic
+                ? `<img class="if-ord-thumb" src="${pic}" alt="" onclick="event.stopPropagation(); IF.ofOpenPhotoChoice(${i})" title="Camera/Gallery se photo badlein">`
+                : `<button type="button" class="if-btn" style="padding:2px 7px;" onclick="event.stopPropagation(); IF.ofOpenPhotoChoice(${i})" title="Camera ya Gallery se photo lagayein">📷</button>`;
             return `
                 <tr class="${isEd ? 'editing' : ''}" onclick="IF.ofEditRow(${i})" style="cursor:pointer;" title="Click to Edit Item">
                     <td style="text-align:center;">${i + 1}</td>
+                    <td>${photoCell}</td>
                     <td><strong>${IF.esc(r.name)}</strong></td>
                     <td>${formatItemQtyHTML(r)}</td>
                     <td>${rateNum > 0 ? `${rateNum}${(showTot && lineNet > 0) ? `<br><small style="color:var(--if-muted);">₹${lineNet.toFixed(0)}</small>` : ''}` : '-'}</td>
@@ -521,7 +752,7 @@
                         <button type="button" class="if-btn-del" style="padding:2px 6px;" onclick="event.stopPropagation(); IF.ofDelRow(${i})">✕</button>
                     </td>
                 </tr>`;
-        }).join('') : `<tr><td colspan="8" style="text-align:center; padding:12px; color:var(--if-muted);">Item → Unit (Pcs/Set/Bale) → Qnty → Rate (Opt) → Disc → Fold → Cancel Colors</td></tr>`;
+        }).join('') : `<tr><td colspan="9" style="text-align:center; padding:12px; color:var(--if-muted);">Item → Unit (Sticky) → Qnty → Rate (Opt) → Disc → Fold → Cancel Colors (Photo baad me 📷 se bhi laga sakte hain)</td></tr>`;
     }
 
     IF.ofEditRow = (i) => {
@@ -537,20 +768,22 @@
         setVal('of-cur-disc', r.disc || '');
         setVal('of-cur-fold', (r.fold && r.fold !== '-') ? r.fold : '');
         setVal('of-cur-cancel', (r.cancel && r.cancel !== '-') ? r.cancel : '');
-        syncUnitPcsBox();
+        s.pendingEntryPhoto = getItemPhoto(r);
+        syncUnitPcsBox(false);
         syncItemEditBtn();
+        syncEntryPhotoBtn();
         renderBatchTable();
         IF.focusField('of-cur-name');
     };
 
     IF.ofCancelItemEdit = () => {
         s.editItemIdx = -1;
-        clearItemInputs();
+        clearItemInputs(true);
         renderBatchTable();
         IF.focusField('of-cur-name');
     };
 
-    IF.ofAddBatchItem = () => {
+    IF.ofAddBatchItem = async () => {
         const nmEl = document.getElementById('of-cur-name');
         const unEl = document.getElementById('of-cur-unit');
         const qtEl = document.getElementById('of-cur-qty');
@@ -569,6 +802,10 @@
         if (!name) { IF.toast('⚠️ Item / Design naam bharein!'); return IF.focusField('of-cur-name'); }
         if (qty <= 0) { IF.toast('⚠️ Qnty (> 0) bharein!'); return IF.focusField('of-cur-qty'); }
 
+        if (s.pendingEntryPhoto) {
+            await saveDesignImage(name, s.pendingEntryPhoto);
+        }
+
         const rateVal = Math.max(0, IF.num(rtEl?.value));
         const discVal = (dsEl?.value || '').trim();
         const sideFold = (document.getElementById('of-fold')?.value || '').trim();
@@ -579,7 +816,7 @@
         if (s.editItemIdx >= 0 && s.batch[s.editItemIdx]) {
             s.batch[s.editItemIdx] = itemObj;
             s.editItemIdx = -1;
-            clearItemInputs();
+            clearItemInputs(true);
             renderBatchTable();
             IF.toast(`✅ Updated: ${name} (${formatItemQtyText(itemObj)})`);
             return IF.focusField('of-cur-name');
@@ -600,14 +837,14 @@
             s.batch.push(itemObj);
         }
 
-        clearItemInputs();
+        clearItemInputs(true);
         renderBatchTable();
         IF.toast(`✅ Added: ${name} (${formatItemQtyText(itemObj)})`);
         IF.focusField('of-cur-name');
     };
 
     IF.ofDelRow = (i) => {
-        if (s.editItemIdx === i) { s.editItemIdx = -1; clearItemInputs(); }
+        if (s.editItemIdx === i) { s.editItemIdx = -1; clearItemInputs(true); }
         else if (s.editItemIdx > i) { s.editItemIdx -= 1; }
         s.batch.splice(i, 1);
         renderBatchTable();
@@ -623,6 +860,8 @@
         const firmEmailVal = ord ? (ord.firmEmail ?? getFirmEmail(fObj)) : getFirmEmail(fObj);
         const nextNo = ord ? ord.no : getNextOrderNo();
         const showTotChecked = Boolean(ord?.showTotalInPrint);
+        const firstUnit = ord?.items?.[0]?.unit || 'Pcs';
+        const firstPcs = ord?.items?.[0]?.pcsPerUnit || '';
 
         const headL = `
             <h2>Order Form (${ord ? `Edit #${IF.esc(ord.no)}` : 'Wide Batch Mode'})</h2>
@@ -666,14 +905,15 @@
 
                         <div id="of-entry-bar" class="if-ord-entry">
                             <div><label>Item / Design</label><input id="of-cur-name" placeholder="Design..." autocomplete="off"></div>
-                            <div><label>Unit</label><select id="of-cur-unit"><option value="Pcs">Pcs</option><option value="Set">Set</option><option value="Bale">Bale</option></select></div>
+                            <div><label>Unit</label><select id="of-cur-unit"><option value="Pcs" ${firstUnit === 'Pcs' ? 'selected' : ''}>Pcs</option><option value="Set" ${firstUnit === 'Set' ? 'selected' : ''}>Set</option><option value="Bale" ${firstUnit === 'Bale' ? 'selected' : ''}>Bale</option></select></div>
                             <div><label>Qnty</label><input id="of-cur-qty" type="number" min="1" placeholder="0"></div>
-                            <div id="of-cur-pcs-wrap" style="display:none;"><label id="of-cur-pcs-lbl">1 Set = Pcs</label><input id="of-cur-pcs" type="number" min="1" placeholder="10 / 12"></div>
+                            <div id="of-cur-pcs-wrap" style="display:none;"><label id="of-cur-pcs-lbl">1 Set = Pcs</label><input id="of-cur-pcs" type="number" min="1" value="${IF.esc(firstPcs)}" placeholder="10 / 12"></div>
                             <div><label>Rate (Opt)</label><input id="of-cur-rate" type="number" min="0" placeholder="Opt"></div>
                             <div><label>Disc (% / ₹)</label><input id="of-cur-disc" placeholder="5% / 20" autocomplete="off"></div>
                             <div><label>Fold</label><input id="of-cur-fold" value="" placeholder="Fold..." autocomplete="off"></div>
                             <div><label>Cancel Colors</label><input id="of-cur-cancel" placeholder="Red, Green, Blue..." autocomplete="off"></div>
                             <div style="display:flex;gap:4px;">
+                                <button type="button" id="of-cur-photo-btn" class="if-ord-pbtn" onclick="IF.ofOpenPhotoChoice('entry')" title="Camera ya Gallery se Photo lagayein">📷</button>
                                 <button type="button" id="of-add-btn" class="if-btn-gold" style="padding:7px 10px;font-size:11.5px;white-space:nowrap;" onclick="IF.ofAddBatchItem()">+ Add</button>
                                 <button type="button" id="of-cancel-item-btn" class="if-btn" style="display:none;padding:7px 8px;font-size:11.5px;" onclick="IF.ofCancelItemEdit()" title="Cancel Item Edit">✕</button>
                             </div>
@@ -681,7 +921,7 @@
 
                         <div style="max-height:240px;overflow-y:auto;">
                             <table class="if-ord-tbl">
-                                <thead><tr><th style="width:34px;">S.No</th><th>Particulars</th><th style="width:118px;">Qnty / Pcs</th><th style="width:65px;">Rate</th><th style="width:55px;">Disc</th><th style="width:92px;">Fold</th><th style="width:140px;">Cancel</th><th style="width:64px;">Edit/Del</th></tr></thead>
+                                <thead><tr><th style="width:32px;">S.No</th><th style="width:46px;">Photo</th><th>Particulars</th><th style="width:115px;">Qnty / Pcs</th><th style="width:64px;">Rate</th><th style="width:54px;">Disc</th><th style="width:88px;">Fold</th><th style="width:130px;">Cancel</th><th style="width:64px;">Edit/Del</th></tr></thead>
                                 <tbody id="of-items-tb"></tbody>
                             </table>
                         </div>
@@ -720,19 +960,21 @@
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:10px;flex-wrap:wrap;">
                 <div style="display:flex;gap:8px;align-items:center;">
                     ${ord ? `<button type="button" class="if-btn-del" onclick="IF.ofDeleteOrder('${IF.esc(ord.id)}')">🗑️ Delete Order</button>` : ''}
-                    <small style="color:var(--if-muted);font-weight:700;">Tip: Kisi bhi item par click / ✏️ karke edit kar sakte hain · Total Rate optional hai</small>
+                    <small style="color:var(--if-muted);font-weight:700;">Tip: Pehle jaldi items add karein, baad me kisi bhi row par 📷 se Camera/Gallery photo lagayein</small>
                 </div>
-                <div style="display:flex;gap:8px;">
-                    <button type="button" class="if-btn" onclick="IF.ofPrintBook()">🖨️ Print A4 Form</button>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                    <button type="button" class="if-btn" onclick="IF.ofPrintBook('normal')">🖨️ Print Normal</button>
+                    <button type="button" class="if-btn" onclick="IF.ofPrintBook('photo')">🖼️ Print Photo (3/Row)</button>
                     <button type="button" class="if-btn-gold" onclick="IF.ofAskSave()">💾 ${ord ? 'Update' : 'Save'} Order [Ctrl+Enter]</button>
                 </div>
             </div>
 
             <div class="if-accept" id="if-accept-box">
                 <strong id="if-accept-msg">${ord ? 'Update Order Form?' : 'Save Order Form?'}</strong>
-                <div style="display:flex;gap:8px;">
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
                     <button type="button" class="if-btn-gold" id="if-accept-yes">Yes (Y)</button>
-                    <button type="button" class="if-btn" onclick="IF.ofPrintBook()">🖨️ Print A4</button>
+                    <button type="button" class="if-btn" onclick="IF.ofPrintBook('normal')">🖨️ Normal A4</button>
+                    <button type="button" class="if-btn" onclick="IF.ofPrintBook('photo')">🖼️ Photo A4</button>
                     <button type="button" class="if-btn" id="if-accept-no">No (N)</button>
                 </div>
             </div>
@@ -748,11 +990,13 @@
 
         IF.renderShell(headL, left, '[Enter] Agla Box · [Shift+Enter] Pichhla · [Ctrl+Enter] Save · [Esc] Back');
         setWideMode(true);
-        syncUnitPcsBox();
+        syncUnitPcsBox(true);
         syncItemEditBtn();
+        syncEntryPhotoBtn();
         renderBatchTable();
 
-        document.getElementById('of-cur-unit')?.addEventListener('change', syncUnitPcsBox);
+        document.getElementById('of-cur-unit')?.addEventListener('change', () => syncUnitPcsBox(true));
+        document.getElementById('of-cur-name')?.addEventListener('input', syncEntryPhotoBtn);
 
         const batchIds = ['of-cur-name', 'of-cur-unit', 'of-cur-qty', 'of-cur-pcs', 'of-cur-rate', 'of-cur-disc', 'of-cur-fold', 'of-cur-cancel'];
         const focusOrder = [
@@ -803,8 +1047,15 @@
                     title: `Designs List (${designOpts.length})`,
                     noAutoHighlight: true,
                     getItems: (q) => designOpts.filter((d) => !q || `${d.design} ${d.kariger}`.toLowerCase().includes(q.toLowerCase()))
-                        .slice(0, 60).map((d) => ({ label: d.design, meta: `${d.finishedQty} Pc Fin${d.kariger ? ` · ${d.kariger}` : ''}` })),
-                    onPick: (it) => { document.getElementById('of-cur-name').value = it.label; IF.focusField('of-cur-unit'); },
+                        .slice(0, 60).map((d) => ({
+                            label: d.design,
+                            meta: `${s.designImages[normImgKey(d.design)] ? '📷 · ' : ''}${d.finishedQty} Pc Fin${d.kariger ? ` · ${d.kariger}` : ''}`
+                        })),
+                    onPick: (it) => {
+                        document.getElementById('of-cur-name').value = it.label;
+                        syncEntryPhotoBtn();
+                        IF.focusField('of-cur-unit');
+                    },
                     onEmptyEnter: () => { if (s.batch.length) IF.focusField('of-no'); }
                 },
                 'of-pack': {
@@ -820,7 +1071,8 @@
                 }
             },
             defaultSide: () => IF.renderSide('Batch Summary', `${s.batch.length} Items`, s.batch.map((r) => ({
-                label: r.name, meta: `${formatItemQtyText(r)}${IF.num(r.rate) > 0 ? ` · ₹${r.rate}` : ''}${r.disc ? ` (-${r.disc})` : ''}`
+                label: `${getItemPhoto(r) ? '📷 ' : ''}${r.name}`,
+                meta: `${formatItemQtyText(r)}${IF.num(r.rate) > 0 ? ` · ₹${r.rate}` : ''}${r.disc ? ` (-${r.disc})` : ''}`
             })), false),
             onFinishForm: () => {
                 const curId = document.activeElement?.id || '';
@@ -846,7 +1098,7 @@
     }
 
     /* ========================================================================
-       4. SAVE, DELETE & CLEAN FULL-WIDTH A4 ORDER PRINT
+       4. SAVE, DELETE & DUAL A4 ORDER PRINT (NORMAL TABLE + 3/ROW PHOTO CARDS)
     ======================================================================== */
     IF.ofAskSave = () => {
         const partyTxt = (document.getElementById('of-party')?.value || '').trim();
@@ -917,7 +1169,7 @@
                 showTotalInPrint: Boolean(document.getElementById('of-show-total')?.checked),
                 remarks: document.getElementById('of-rem')?.value || '',
                 status: finalStatus,
-                items: s.batch.map((r) => ({ ...r }))
+                items: s.batch.map(({ photo, ...rest }) => ({ ...rest }))
             };
 
             if (isActualEdit) {
@@ -931,7 +1183,7 @@
                 IF.toast(`✅ Order #${ordNo} (${s.batch.length} items) Save Ho Gaya!`);
             }
 
-            s.editOrderId = ''; s.editItemIdx = -1; s.selFirmId = ''; s.selPartyId = ''; s.batch = [];
+            s.editOrderId = ''; s.editItemIdx = -1; s.pendingEntryPhoto = ''; s.selFirmId = ''; s.selPartyId = ''; s.batch = [];
             if (typeof s.externalBack === 'function') {
                 setWideMode(false);
                 const cb = s.externalBack; s.externalBack = null; cb();
@@ -963,6 +1215,7 @@
                 await DK().setAsync(DK().KEYS.ORDERS, DK().getSync(DK().KEYS.ORDERS).filter((o) => o.id !== ordId));
                 if (s.editOrderId === ordId) s.editOrderId = '';
                 s.editItemIdx = -1;
+                s.pendingEntryPhoto = '';
                 s.batch = [];
                 IF.toast(`🗑️ Order #${target.no} Delete Ho Gaya!`);
                 if (typeof s.externalBack === 'function') {
@@ -976,17 +1229,96 @@
         }, null, msg);
     };
 
-    function buildOrderA4HTML(data) {
+    function buildOrderA4HTML(data, mode = 'normal') {
         const fObj = DK().getSync(DK().KEYS.FIRMS).find((x) => x.id === data.firmId || DK().norm(x.name) === DK().norm(data.firmName)) || {};
         const emailVal = data.firmEmail || getFirmEmail(fObj);
         const tot = calcOrderTotals(data.items || [], data.billDisc, data.totalRate);
         const showAmt = Boolean(data.showTotalInPrint) && (tot.netTotal > 0 || tot.gross > 0);
         const firmTitle = data.firmName || fObj.name || 'INDIAN FABRICS';
+        const isPhoto = mode === 'photo';
+        const items = data.items || [];
+
+        const bodySection = isPhoto ? `
+            <div class="sec-hdr">Order Details &amp; Saree Photos</div>
+            <div class="photo-grid">
+                ${items.map((r, i) => {
+                    const rt = IF.num(r.rate);
+                    const effQ = getEffectiveBillingQty(r);
+                    const lg = effQ * rt;
+                    const ln = Math.max(0, lg - parseDiscAmt(r.disc, lg, effQ, true));
+                    const pic = getItemPhoto(r);
+                    return `
+                        <div class="pcard">
+                            <div class="pcard-img">
+                                <span class="psr">#${i + 1}</span>
+                                ${pic ? `<img src="${pic}" alt="${IF.esc(r.name)}">` : 'No Photo'}
+                            </div>
+                            <div class="pcard-body">
+                                <div class="pcard-name">${IF.esc(r.name)}</div>
+                                <div class="prow"><span>Qty:</span><strong>${formatItemQtyText(r)}</strong></div>
+                                ${rt > 0 ? `<div class="prow"><span>Rate:</span><strong>₹${rt}${r.disc ? ` (-${IF.esc(r.disc)})` : ''}</strong></div>` : ''}
+                                <div class="prow"><span>Fold:</span><strong>${IF.esc(r.fold || '-')}</strong></div>
+                                <div class="prow"><span>Cancel:</span><strong>${IF.esc(r.cancel)}</strong></div>
+                                ${showAmt && ln > 0 ? `<div class="prow" style="border-top:1px dashed #ddd; margin-top:3px; padding-top:2px;"><span>Amt:</span><strong>₹${Math.round(ln).toLocaleString('en-IN')}</strong></div>` : ''}
+                            </div>
+                        </div>`;
+                }).join('')}
+            </div>
+            <div class="sum-bar">
+                <span>TOTAL (${items.length} Items): ${IF.esc(tot.unitSummary)}</span>
+                ${showAmt ? `<span>TOTAL RATE${data.billDisc ? ` (Disc ${IF.esc(data.billDisc)})` : ''}: ₹${tot.netTotal.toFixed(0)}</span>` : ''}
+            </div>
+        ` : `
+            <table class="ord-items-tbl">
+                <thead>
+                    <tr>
+                        <th style="width:40px; text-align:center;">S.No</th>
+                        <th>Particulars / Design</th>
+                        <th style="width:125px;">Qnty / Pcs</th>
+                        <th style="width:68px;">Rate</th>
+                        <th style="width:62px;">Disc</th>
+                        <th style="width:95px;">Fold</th>
+                        <th style="width:140px;">Cancel</th>
+                        ${showAmt ? '<th style="width:82px; text-align:right;">Amt</th>' : ''}
+                    </tr>
+                </thead>
+                <tbody>
+                    ${items.map((r, i) => {
+                        const rt = IF.num(r.rate);
+                        const effQ = getEffectiveBillingQty(r);
+                        const lg = effQ * rt;
+                        const ln = Math.max(0, lg - parseDiscAmt(r.disc, lg, effQ, true));
+                        return `<tr>
+                            <td style="text-align:center;">${i + 1}</td>
+                            <td><b>${IF.esc(r.name)}</b></td>
+                            <td>${formatItemQtyHTML(r)}</td>
+                            <td>${rt > 0 ? rt : '-'}</td>
+                            <td>${IF.esc(r.disc || '-')}</td>
+                            <td>${IF.esc(r.fold || '-')}</td>
+                            <td><b>${IF.esc(r.cancel)}</b></td>
+                            ${showAmt ? `<td style="text-align:right;">${ln > 0 ? `₹${ln.toFixed(0)}` : '-'}</td>` : ''}
+                        </tr>`;
+                    }).join('')}
+                </tbody>
+                <tfoot>
+                    <tr>
+                        <th colspan="2">TOTAL (${items.length} Items)</th>
+                        <th colspan="5">${IF.esc(tot.unitSummary)}</th>
+                        ${showAmt ? `<th style="text-align:right;">${tot.subTotal > 0 ? `₹${tot.subTotal.toFixed(0)}` : '-'}</th>` : ''}
+                    </tr>
+                    ${showAmt && data.billDisc ? `<tr><th colspan="7" style="text-align:right;">Less Bill Discount (${IF.esc(data.billDisc)}):</th><th style="text-align:right;">- ₹${tot.billDiscAmt.toFixed(0)}</th></tr>` : ''}
+                    ${showAmt ? `<tr><th colspan="7" style="text-align:right;">TOTAL RATE / NET AMOUNT:</th><th style="text-align:right;">₹${tot.netTotal.toFixed(0)}</th></tr>` : ''}
+                </tfoot>
+            </table>
+        `;
 
         return `<html><head><title>Order #${IF.esc(data.no || '-')}</title><style>
             @page { size: A4 portrait; margin: 0; }
             * { box-sizing: border-box; }
-            body { font-family: Inter, Arial, sans-serif; margin: 0; padding: 10mm; color: #111; }
+            body { font-family: Inter, Arial, sans-serif; margin: 0; padding: 0; color: #111; }
+            .print-shell { width: 100%; border-collapse: collapse; }
+            .print-shell > thead td, .print-shell > tfoot td { height: 10mm; border: none; padding: 0; }
+            .print-shell > tbody > tr > td { border: none; padding: 0 10mm; }
             .bk { border: 2px solid #5A2E3C; min-height: 274mm; display: flex; flex-direction: column; }
             .hd { background: #FAF6F0; border-bottom: 2px solid #5A2E3C; padding: 12px 16px; display: flex; justify-content: space-between; align-items: flex-start; }
             .meta-band { display: grid; grid-template-columns: 1.15fr 0.85fr; border-bottom: 2px solid #5A2E3C; background: #fff; }
@@ -995,96 +1327,72 @@
             .meta-cell { padding: 6px 10px; border-bottom: 1px solid #d9b86c; border-right: 1px solid #d9b86c; line-height: 1.4; }
             .meta-cell:nth-child(2n) { border-right: none; }
             .meta-cell.no-bb { border-bottom: none; }
-            table { width: 100%; border-collapse: collapse; }
-            th, td { border: 1px solid #d9b86c; padding: 7px 8px; font-size: 12px; text-align: left; vertical-align: top; }
-            th { background: #FAF6F0; color: #5A2E3C; font-weight: 800; border-top: none; }
-            .bk-spacer { flex: 1; min-height: 20px; }
+            .ord-items-tbl { width: 100%; border-collapse: collapse; }
+            .ord-items-tbl th, .ord-items-tbl td { border: 1px solid #d9b86c; padding: 7px 8px; font-size: 12px; text-align: left; vertical-align: top; }
+            .ord-items-tbl th { background: #FAF6F0; color: #5A2E3C; font-weight: 800; border-top: none; }
+            .sec-hdr { background: #FAF6F0; color: #5A2E3C; font-size: 11.5px; font-weight: 900; letter-spacing: 0.6px; padding: 6px 12px; border-bottom: 1.5px solid #5A2E3C; text-transform: uppercase; }
+            .photo-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; padding: 10px 12px; }
+            .pcard { border: 1.5px solid #5A2E3C; border-radius: 6px; overflow: hidden; display: flex; flex-direction: column; break-inside: avoid; page-break-inside: avoid; background: #fff; }
+            .pcard-img { height: 170px; background: #FAF6F0; border-bottom: 1.5px solid #d9b86c; display: flex; align-items: center; justify-content: center; overflow: hidden; position: relative; font-size: 11px; color: #7A6B6E; font-weight: 700; }
+            .pcard-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+            .psr { position: absolute; top: 5px; left: 5px; background: rgba(90, 46, 60, 0.9); color: #fff; font-size: 10px; font-weight: 800; padding: 2px 7px; border-radius: 999px; }
+            .pcard-body { padding: 7px 9px; font-size: 11px; line-height: 1.45; }
+            .pcard-name { font-size: 12.5px; font-weight: 900; color: #5A2E3C; border-bottom: 1px dashed #d9b86c; padding-bottom: 3px; margin-bottom: 4px; }
+            .prow { display: flex; justify-content: space-between; gap: 6px; }
+            .sum-bar { border-top: 2px solid #5A2E3C; background: #FAF6F0; padding: 9px 14px; display: flex; justify-content: space-between; font-size: 12.5px; font-weight: 900; color: #5A2E3C; }
+            .bk-spacer { flex: 1; min-height: 16px; }
             .bk-foot { border-top: 1.5px solid #5A2E3C; background: #FAF6F0; padding: 10px 14px; font-size: 12px; }
-            .bk-signs { display: flex; justify-content: space-between; margin-top: 32px; font-size: 11.5px; font-weight: 700; color: #5A2E3C; }
+            .bk-signs { display: flex; justify-content: space-between; margin-top: 30px; font-size: 11.5px; font-weight: 700; color: #5A2E3C; }
         </style></head><body>
-            <div class="bk">
-                <div class="hd">
-                    <div>
-                        <strong style="font-size:21px; color:#5A2E3C; letter-spacing:0.4px;">${IF.esc(firmTitle)}</strong>
-                        <div style="font-size:11.5px; margin-top:3px;">GSTIN: ${IF.esc(fObj.gst || '-')} &nbsp;|&nbsp; ${IF.esc([fObj.address, fObj.city].filter(Boolean).join(', ') || '-')}</div>
-                    </div>
-                    <div style="text-align:right;">
-                        <strong style="color:#5A2E3C; font-size:16px; letter-spacing:0.8px;">ORDER FORM</strong>
-                        <div style="font-size:11.5px; margin-top:3px;">Mob: ${IF.esc(fObj.mob || '-')}</div>
-                        ${emailVal ? `<div style="font-size:11px; margin-top:2px;">Email: ${IF.esc(emailVal)}</div>` : ''}
-                    </div>
-                </div>
+            <table class="print-shell">
+                <thead><tr><td></td></tr></thead>
+                <tfoot><tr><td></td></tr></tfoot>
+                <tbody><tr><td>
+                    <div class="bk">
+                        <div class="hd">
+                            <div>
+                                <strong style="font-size:21px; color:#5A2E3C; letter-spacing:0.4px;">${IF.esc(firmTitle)}</strong>
+                                <div style="font-size:11.5px; margin-top:3px;">GSTIN: ${IF.esc(fObj.gst || '-')} &nbsp;|&nbsp; ${IF.esc([fObj.address, fObj.city].filter(Boolean).join(', ') || '-')}</div>
+                            </div>
+                            <div style="text-align:right;">
+                                <strong style="color:#5A2E3C; font-size:16px; letter-spacing:0.8px;">${isPhoto ? 'PHOTO ORDER FORM' : 'ORDER FORM'}</strong>
+                                <div style="font-size:11.5px; margin-top:3px;">Mob: ${IF.esc(fObj.mob || '-')}</div>
+                                ${emailVal ? `<div style="font-size:11px; margin-top:2px;">Email: ${IF.esc(emailVal)}</div>` : ''}
+                            </div>
+                        </div>
 
-                <div class="meta-band">
-                    <div class="meta-party">
-                        <div style="font-size:10.5px; font-weight:800; color:#5A2E3C; text-transform:uppercase;">Party / Buyer Details</div>
-                        <div style="font-size:14px; font-weight:800; margin-top:2px;">M/s. ${IF.esc(data.partyName || '-')}</div>
-                        <div>${IF.esc(data.partyAddress || '-')}</div>
-                        <div><b>Mob:</b> ${IF.esc(data.partyMob || '-')} &nbsp;|&nbsp; <b>GSTIN:</b> ${IF.esc(data.gst || '-')}</div>
-                    </div>
-                    <div class="meta-info">
-                        <div class="meta-cell"><b>Order No.:</b><br>${IF.esc(data.no || '-')}</div>
-                        <div class="meta-cell"><b>Date:</b><br>${IF.esc(IF.fmtDate(data.date))}</div>
-                        <div class="meta-cell"><b>Marka:</b><br>${IF.esc(data.marka || '-')}</div>
-                        <div class="meta-cell"><b>Transport:</b><br>${IF.esc(data.transport || '-')}</div>
-                        <div class="meta-cell ${!data.billDisc ? 'no-bb' : ''}"><b>Agent:</b><br>${IF.esc(data.agent || '-')}</div>
-                        <div class="meta-cell ${!data.billDisc ? 'no-bb' : ''}"><b>Pack / Fold:</b><br>${IF.esc(data.pack || '-')}${data.fold ? ` · ${IF.esc(data.fold)}` : ''}</div>
-                        ${data.billDisc ? `<div class="meta-cell no-bb" style="grid-column:span 2; border-right:none;"><b>Bill Disc:</b> ${IF.esc(data.billDisc)}</div>` : ''}
-                    </div>
-                </div>
+                        <div class="meta-band">
+                            <div class="meta-party">
+                                <div style="font-size:10.5px; font-weight:800; color:#5A2E3C; text-transform:uppercase;">Party / Buyer Details</div>
+                                <div style="font-size:14px; font-weight:800; margin-top:2px;">M/s. ${IF.esc(data.partyName || '-')}</div>
+                                <div>${IF.esc(data.partyAddress || '-')}</div>
+                                <div><b>Mob:</b> ${IF.esc(data.partyMob || '-')} &nbsp;|&nbsp; <b>GSTIN:</b> ${IF.esc(data.gst || '-')}</div>
+                            </div>
+                            <div class="meta-info">
+                                <div class="meta-cell"><b>Order No.:</b><br>${IF.esc(data.no || '-')}</div>
+                                <div class="meta-cell"><b>Date:</b><br>${IF.esc(IF.fmtDate(data.date))}</div>
+                                <div class="meta-cell"><b>Marka:</b><br>${IF.esc(data.marka || '-')}</div>
+                                <div class="meta-cell"><b>Transport:</b><br>${IF.esc(data.transport || '-')}</div>
+                                <div class="meta-cell ${!data.billDisc ? 'no-bb' : ''}"><b>Agent:</b><br>${IF.esc(data.agent || '-')}</div>
+                                <div class="meta-cell ${!data.billDisc ? 'no-bb' : ''}"><b>Pack / Fold:</b><br>${IF.esc(data.pack || '-')}${data.fold ? ` · ${IF.esc(data.fold)}` : ''}</div>
+                                ${data.billDisc ? `<div class="meta-cell no-bb" style="grid-column:span 2; border-right:none;"><b>Bill Disc:</b> ${IF.esc(data.billDisc)}</div>` : ''}
+                            </div>
+                        </div>
 
-                <table>
-                    <thead>
-                        <tr>
-                            <th style="width:40px; text-align:center;">S.No</th>
-                            <th>Particulars / Design</th>
-                            <th style="width:125px;">Qnty / Pcs</th>
-                            <th style="width:68px;">Rate</th>
-                            <th style="width:62px;">Disc</th>
-                            <th style="width:95px;">Fold</th>
-                            <th style="width:140px;">Cancel</th>
-                            ${showAmt ? '<th style="width:82px; text-align:right;">Amt</th>' : ''}
-                        </tr>
-                    </thead>
-                    <tbody>
-                        ${(data.items || []).map((r, i) => {
-                            const rt = IF.num(r.rate);
-                            const effQ = getEffectiveBillingQty(r);
-                            const lg = effQ * rt;
-                            const ln = Math.max(0, lg - parseDiscAmt(r.disc, lg, effQ, true));
-                            return `<tr>
-                                <td style="text-align:center;">${i + 1}</td>
-                                <td><b>${IF.esc(r.name)}</b></td>
-                                <td>${formatItemQtyHTML(r)}</td>
-                                <td>${rt > 0 ? rt : '-'}</td>
-                                <td>${IF.esc(r.disc || '-')}</td>
-                                <td>${IF.esc(r.fold || '-')}</td>
-                                <td><b>${IF.esc(r.cancel)}</b></td>
-                                ${showAmt ? `<td style="text-align:right;">${ln > 0 ? `₹${ln.toFixed(0)}` : '-'}</td>` : ''}
-                            </tr>`;
-                        }).join('')}
-                    </tbody>
-                    <tfoot>
-                        <tr>
-                            <th colspan="2">TOTAL (${(data.items || []).length} Items)</th>
-                            <th colspan="5">${IF.esc(tot.unitSummary)}</th>
-                            ${showAmt ? `<th style="text-align:right;">${tot.subTotal > 0 ? `₹${tot.subTotal.toFixed(0)}` : '-'}</th>` : ''}
-                        </tr>
-                        ${showAmt && data.billDisc ? `<tr><th colspan="7" style="text-align:right;">Less Bill Discount (${IF.esc(data.billDisc)}):</th><th style="text-align:right;">- ₹${tot.billDiscAmt.toFixed(0)}</th></tr>` : ''}
-                        ${showAmt ? `<tr><th colspan="7" style="text-align:right;">TOTAL RATE / NET AMOUNT:</th><th style="text-align:right;">₹${tot.netTotal.toFixed(0)}</th></tr>` : ''}
-                    </tfoot>
-                </table>
+                        ${bodySection}
 
-                <div class="bk-spacer"></div>
+                        <div class="bk-spacer"></div>
 
-                <div class="bk-foot">
-                    <div><b>Remarks:</b> ${IF.esc(data.remarks || '-')}</div>
-                    <div class="bk-signs">
-                        <span>Party / Agent Signature: ____________________</span>
-                        <span>For ${IF.esc(firmTitle)}: ____________________</span>
+                        <div class="bk-foot">
+                            <div><b>Remarks:</b> ${IF.esc(data.remarks || '-')}</div>
+                            <div class="bk-signs">
+                                <span>Party / Agent Signature: ____________________</span>
+                                <span>For ${IF.esc(firmTitle)}: ____________________</span>
+                            </div>
+                        </div>
                     </div>
-                </div>
-            </div>
+                </td></tr></tbody>
+            </table>
             <script>window.onload=function(){window.focus();window.print();setTimeout(()=>window.close(),600);};<\/script>
         </body></html>`;
     }
@@ -1099,7 +1407,7 @@
         } catch (err) { IF.toast(`⚠️ Print error: ${err?.message || 'Blocked'}`); }
     }
 
-    IF.ofPrintBook = () => {
+    IF.ofPrintBook = (mode = 'normal') => {
         if (!s.batch.length) return IF.toast('⚠️ Print karne ke liye kam se kam 1 item add karein!');
         const html = buildOrderA4HTML({
             firmId: s.selFirmId,
@@ -1121,14 +1429,14 @@
             showTotalInPrint: Boolean(document.getElementById('of-show-total')?.checked),
             remarks: document.getElementById('of-rem')?.value,
             items: s.batch
-        });
+        }, mode);
         openOrderPrintWin(html);
     };
 
-    IF.ofPrintSaved = (ordId) => {
+    IF.ofPrintSaved = (ordId, mode = 'normal') => {
         const ord = DK().getSync(DK().KEYS.ORDERS).find((o) => o.id === ordId);
         if (!ord) return IF.toast('⚠️ Order nahi mila!');
-        openOrderPrintWin(buildOrderA4HTML(ord));
+        openOrderPrintWin(buildOrderA4HTML(ord, mode));
     };
 
     /* ========================================================================
@@ -1137,7 +1445,7 @@
     IF.openAllOrders = async (status = 'Pending', onBack = null) => {
         ensureOrderStyles();
         setWideMode(false);
-        try { await DK().preloadDukan(); }
+        try { await Promise.all([DK().preloadDukan(), loadDesignImages()]); }
         catch (err) { IF.toast(`⚠️ Data load error: ${err?.message || 'Error'}`); }
         s.repStatus = status;
         s.repStep = 'parties';
@@ -1259,7 +1567,8 @@
                             <td>${IF.esc(o.marka || '-')}</td>
                             <td style="white-space:nowrap; text-align:right;">
                                 <button type="button" class="if-btn" style="padding:3px 7px;font-size:11px;" onclick="event.stopPropagation(); IF.openOrderEdit('${o.id}', () => IF.openAllOrders('${s.repStatus}'))">✏️ Edit</button>
-                                <button type="button" class="if-btn" style="padding:3px 7px;font-size:11px;" onclick="event.stopPropagation(); IF.ofPrintSaved('${o.id}')">🖨️</button>
+                                <button type="button" class="if-btn" style="padding:3px 7px;font-size:11px;" onclick="event.stopPropagation(); IF.ofPrintSaved('${o.id}','normal')">🖨️</button>
+                                <button type="button" class="if-btn" style="padding:3px 7px;font-size:11px;" onclick="event.stopPropagation(); IF.ofPrintSaved('${o.id}','photo')">🖼️</button>
                                 ${canCh ? `<button type="button" class="if-btn-gold" style="padding:3px 8px;font-size:11px;" onclick="event.stopPropagation(); IF.loadOrderInChallan('${IF.esc(o.partyId)}','${o.id}')">Challan →</button>` : ''}
                             </td>
                         </tr>`;
