@@ -34,6 +34,13 @@
         return String(f.email || f.emailId || f.mail || '').trim();
     }
 
+    function getEffectiveBillingQty(it) {
+        const q = IF.num(it?.qty);
+        const u = String(it?.unit || 'Pcs').trim() || 'Pcs';
+        const ppu = Math.round(IF.num(it?.pcsPerUnit));
+        return ((u === 'Set' || u === 'Bale') && ppu > 0) ? (q * ppu) : q;
+    }
+
     function parseDiscAmt(raw, baseAmt, qty = 1, perUnit = false) {
         const str = String(raw ?? '').trim();
         if (!str || baseAmt <= 0) return 0;
@@ -85,8 +92,9 @@
                 extraPcsFromSets += q;
             }
 
-            const lineGross = q * r;
-            const lineDisc = parseDiscAmt(it.disc, lineGross, q, true);
+            const effQ = getEffectiveBillingQty(it);
+            const lineGross = effQ * r;
+            const lineDisc = parseDiscAmt(it.disc, lineGross, effQ, true);
             gross += lineGross;
             itemDiscTotal += lineDisc;
         });
@@ -495,8 +503,9 @@
 
         tb.innerHTML = s.batch.length ? s.batch.map((r, i) => {
             const rateNum = IF.num(r.rate);
-            const lineGross = IF.num(r.qty) * rateNum;
-            const lineNet = Math.max(0, lineGross - parseDiscAmt(r.disc, lineGross, r.qty, true));
+            const effQ = getEffectiveBillingQty(r);
+            const lineGross = effQ * rateNum;
+            const lineNet = Math.max(0, lineGross - parseDiscAmt(r.disc, lineGross, effQ, true));
             const isEd = i === s.editItemIdx;
             return `
                 <tr class="${isEd ? 'editing' : ''}" onclick="IF.ofEditRow(${i})" style="cursor:pointer;" title="Click to Edit Item">
@@ -1040,8 +1049,9 @@
                     <tbody>
                         ${(data.items || []).map((r, i) => {
                             const rt = IF.num(r.rate);
-                            const lg = IF.num(r.qty) * rt;
-                            const ln = Math.max(0, lg - parseDiscAmt(r.disc, lg, r.qty, true));
+                            const effQ = getEffectiveBillingQty(r);
+                            const lg = effQ * rt;
+                            const ln = Math.max(0, lg - parseDiscAmt(r.disc, lg, effQ, true));
                             return `<tr>
                                 <td style="text-align:center;">${i + 1}</td>
                                 <td><b>${IF.esc(r.name)}</b></td>
