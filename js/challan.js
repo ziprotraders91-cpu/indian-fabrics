@@ -33,10 +33,9 @@
     function getShortCity(city, address = '') {
         const rawCity = String(city || '').trim();
         const combined = `${rawCity} ${address || ''}`.toLowerCase();
-        if (/\bmau\b/.test(combined)) return 'Mau';
+        if (/\bmau\b/.test(combined)) return 'MAU';
         const firstWord = (rawCity || '').split(/[,\s]+/).filter(Boolean)[0] || '';
-        if (!firstWord) return '';
-        return firstWord.charAt(0).toUpperCase() + firstWord.slice(1).toLowerCase();
+        return firstWord ? firstWord.toUpperCase() : '';
     }
 
     function buildDefaultSlipFrom(firmName, fObj = {}) {
@@ -530,7 +529,6 @@
             firmName: document.getElementById('ch-firm')?.value || '',
             firmMeta: document.getElementById('ch-firm-meta')?.value || '',
             slipFrom: document.getElementById('ch-slip-from')?.value || '',
-            slipShowParty: document.getElementById('ch-slip-party')?.checked ?? true,
             partyName: document.getElementById('ch-party')?.value || '',
             ordText: document.getElementById('ch-ord')?.value || '',
             address: document.getElementById('ch-addr')?.value || '',
@@ -566,7 +564,6 @@
 
         const defaultSlipFrom = buildDefaultSlipFrom(firmVal || fObj.name, fObj);
         const slipFromVal = draft ? (draft.slipFrom || defaultSlipFrom) : (rec ? (rec.slipFrom || defaultSlipFrom) : (firmVal ? defaultSlipFrom : ''));
-        const slipShowPartyVal = draft ? draft.slipShowParty : (rec ? (rec.slipShowParty !== false) : true);
 
         const partyVal = draft ? draft.partyName : (rec ? (rec.partyName || p.name || '') : (p.name || ordObj?.partyName || ''));
         const addrVal = draft ? draft.address : (rec ? (rec.address || '') : [p.address, p.city].filter(Boolean).join(', '));
@@ -588,16 +585,7 @@
         const left = `
             <div class="if-row"><label>Firm (From) :</label><input id="ch-firm" value="${IF.esc(firmVal)}" placeholder="Side List se Apni Firm chunein..." autocomplete="off"></div>
             <div class="if-row"><label>Firm Info :</label><input id="ch-firm-meta" value="${IF.esc(firmMeta)}" placeholder="Firm select karne par khud bharega" readonly style="background:var(--if-cream);"></div>
-            <div class="if-row">
-                <label>Slip From (Short) :</label>
-                <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
-                    <input id="ch-slip-from" value="${IF.esc(slipFromVal)}" placeholder="e.g. K.T. Mau / I.F. Mau" style="flex:1; min-width:150px;" autocomplete="off">
-                    <label style="display:flex; align-items:center; gap:5px; font-size:11.5px; font-weight:700; cursor:pointer; white-space:nowrap;">
-                        <input id="ch-slip-party" type="checkbox" ${slipShowPartyVal ? 'checked' : ''} style="width:15px; height:15px; accent-color:var(--if-primary);">
-                        <span>Slip me Party Name</span>
-                    </label>
-                </div>
-            </div>
+            <div class="if-row"><label>Slip From (Short) :</label><input id="ch-slip-from" value="${IF.esc(slipFromVal)}" placeholder="e.g. K.T. MAU / I.F. MAU" autocomplete="off"></div>
 
             <div class="if-sec">Party, Order &amp; Transport Details</div>
             <div class="if-row"><label>Party Name * :</label><input id="ch-party" value="${IF.esc(partyVal)}" placeholder="Party naam likhein ya Side List se chunein..." autocomplete="off"></div>
@@ -898,7 +886,6 @@
                 firmId: finalFirmId,
                 firmName: firmTxt,
                 slipFrom: (document.getElementById('ch-slip-from')?.value || '').trim(),
-                slipShowParty: Boolean(document.getElementById('ch-slip-party')?.checked ?? true),
                 partyId: finalPartyId,
                 partyName: partyTxt,
                 city: p.city || prevRec?.city || '',
@@ -1036,7 +1023,7 @@
     };
 
     /* ========================================================================
-       6. A4 DELIVERY CHALLAN & PACKING SLIP PRINT (NO URL/TIME + SHORT FROM)
+       6. A4 DELIVERY CHALLAN & BIG BOLD PACKING SLIP PRINT
     ======================================================================== */
     function buildChallanA4HTML(data) {
         const firms = DK().getSync(DK().KEYS.FIRMS);
@@ -1052,10 +1039,8 @@
 
         const firmName = data.firmName || fObj.name || 'INDIAN FABRICS';
         const firmAddr = [fObj.address, fObj.city].filter(Boolean).join(', ');
-        const slipFromText = (data.slipFrom || '').trim() || buildDefaultSlipFrom(firmName, fObj);
-        const showPartyOnSlip = data.slipShowParty !== false;
-        const cleanPartyName = String(data.partyName || '-').replace(/^[\s•\-\*\.]+/, '').trim();
-        const toCity = data.city || pObj.city || 'DESTINATION';
+        const slipFromText = ((data.slipFrom || '').trim() || buildDefaultSlipFrom(firmName, fObj)).toUpperCase();
+        const toCity = String(data.city || pObj.city || 'DESTINATION').trim().toUpperCase();
         const items = data.items || [];
         const totPcs = items.reduce((a, b) => a + IF.num(b.qty), 0);
         const totAmt = items.reduce((a, b) => a + IF.num(b.qty) * IF.num(b.rate), 0);
@@ -1064,87 +1049,144 @@
         return `<html><head><title>Delivery Challan #${IF.esc(data.no || '-')}</title><style>
             @page { size: A4 portrait; margin: 0; }
             * { box-sizing: border-box; }
-            body { font-family: Inter, Arial, sans-serif; margin: 0; padding: 10mm; color: #111; }
+            body { font-family: Inter, 'Segoe UI', Arial, sans-serif; margin: 0; padding: 0; color: #111; }
+
+            /* Page 1: Delivery Challan */
+            .dc-page { padding: 10mm; }
             .box { border: 2px solid #5A2E3C; padding: 16px; }
             .hd { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #5A2E3C; padding-bottom: 10px; gap: 12px; }
             .meta { margin: 10px 0; font-size: 12.5px; line-height: 1.55; border: 1px solid #d1c7bd; background: #FAF6F0; padding: 8px 12px; }
-            table { width: 100%; border-collapse: collapse; margin-top: 12px; }
-            th, td { border: 1px solid #333; padding: 7px 8px; font-size: 12px; text-align: left; }
-            th { background: #FAF6F0; color: #5A2E3C; font-weight: 800; }
-            tfoot th { background: #F2ECE4; font-size: 12.5px; }
+            .dc-tbl { width: 100%; border-collapse: collapse; margin-top: 12px; }
+            .dc-tbl th, .dc-tbl td { border: 1px solid #333; padding: 7px 8px; font-size: 12px; text-align: left; }
+            .dc-tbl th { background: #FAF6F0; color: #5A2E3C; font-weight: 800; }
+            .dc-tbl tfoot th { background: #F2ECE4; font-size: 12.5px; }
             .sign { display: flex; justify-content: space-between; margin-top: 40px; font-size: 12px; }
-            .page-break { page-break-before: always; }
+
+            /* Page 2: Big Bold A4 Packing Slip (No Party Name, No Date) */
+            .ps-page { page-break-before: always; padding: 10mm; height: 296mm; display: flex; flex-direction: column; }
+            .ps-box { border: 3px solid #5A2E3C; padding: 14px; flex: 1; display: flex; flex-direction: column; }
+            .ps-top { display: flex; justify-content: space-between; align-items: center; border-bottom: 3px solid #5A2E3C; padding-bottom: 10px; margin-bottom: 14px; }
+            .ps-tag { background: #5A2E3C; color: #fff; font-size: 20px; font-weight: 900; letter-spacing: 2px; padding: 7px 18px; border-radius: 4px; }
+            .ps-hero { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 12px; margin-bottom: 12px; }
+            .ps-hcard { border: 2.5px solid #222; padding: 12px 16px; background: #FAF6F0; }
+            .ps-lbl { font-size: 12px; font-weight: 800; color: #5A2E3C; letter-spacing: 1.2px; text-transform: uppercase; margin-bottom: 4px; }
+            .ps-city { font-size: 38px; font-weight: 900; line-height: 1.1; word-break: break-word; }
+            .ps-from { font-size: 30px; font-weight: 900; line-height: 1.15; word-break: break-word; }
+            .ps-sub { display: grid; grid-template-columns: 1fr 1fr 1.2fr; gap: 12px; margin-bottom: 14px; }
+            .ps-icard { border: 2px solid #333; padding: 10px 14px; background: #fff; }
+            .ps-big { font-size: 24px; font-weight: 900; line-height: 1.2; word-break: break-word; }
+            .ps-med { font-size: 20px; font-weight: 800; line-height: 1.25; word-break: break-word; }
+            .ps-tbl { width: 100%; border-collapse: collapse; margin-top: 4px; }
+            .ps-tbl th, .ps-tbl td { border: 1.5px solid #333; padding: 10px 12px; font-size: 16px; text-align: left; }
+            .ps-tbl th { background: #FAF6F0; color: #5A2E3C; font-size: 14px; font-weight: 900; letter-spacing: 0.5px; text-transform: uppercase; }
+            .ps-tbl td.pcs, .ps-tbl th.pcs { text-align: right; width: 130px; font-weight: 900; font-size: 18px; }
+            .ps-spacer { flex: 1; min-height: 16px; }
+            .ps-tot { border: 3px solid #5A2E3C; background: #FAF6F0; color: #5A2E3C; padding: 14px 18px; display: flex; justify-content: space-between; align-items: center; font-size: 28px; font-weight: 900; margin-top: 14px; }
+            .ps-rem { border: 2px dashed #444; padding: 10px 14px; margin-top: 12px; font-size: 15px; font-weight: 700; }
         </style></head><body>
-            <div class="box">
-                <div class="hd">
-                    <div>
-                        <strong style="font-size:21px; color:#5A2E3C;">${IF.esc(firmName)}</strong>
-                        <div style="font-size:11.5px; margin-top:3px;">${IF.esc(firmAddr)}${fObj.mob ? ` · Mob: ${IF.esc(fObj.mob)}` : ''}${fObj.gst ? ` · GSTIN: ${IF.esc(fObj.gst)}` : ''}</div>
+            <div class="dc-page">
+                <div class="box">
+                    <div class="hd">
+                        <div>
+                            <strong style="font-size:21px; color:#5A2E3C;">${IF.esc(firmName)}</strong>
+                            <div style="font-size:11.5px; margin-top:3px;">${IF.esc(firmAddr)}${fObj.mob ? ` · Mob: ${IF.esc(fObj.mob)}` : ''}${fObj.gst ? ` · GSTIN: ${IF.esc(fObj.gst)}` : ''}</div>
+                        </div>
+                        <div style="text-align:right; white-space:nowrap;">
+                            <strong style="font-size:15px; color:#5A2E3C; letter-spacing:0.5px;">DELIVERY CHALLAN</strong>
+                            <div style="font-size:12px; margin-top:3px;">Challan No: <b>${IF.esc(data.no || '-')}</b><br>Date: <b>${IF.esc(IF.fmtDate(data.date || IF.today()))}</b></div>
+                        </div>
                     </div>
-                    <div style="text-align:right; white-space:nowrap;">
-                        <strong style="font-size:15px; color:#5A2E3C; letter-spacing:0.5px;">DELIVERY CHALLAN</strong>
-                        <div style="font-size:12px; margin-top:3px;">Challan No: <b>${IF.esc(data.no || '-')}</b><br>Date: <b>${IF.esc(IF.fmtDate(data.date || IF.today()))}</b></div>
+                    <div class="meta">
+                        <div><b>Party:</b> ${IF.esc(data.partyName || '-')} &nbsp;|&nbsp; <b>Mob:</b> ${IF.esc(data.mob || '-')} &nbsp;|&nbsp; <b>GSTIN:</b> ${IF.esc(data.gst || '-')}</div>
+                        <div><b>Address:</b> ${IF.esc(data.address || '-')} &nbsp;|&nbsp; <b>Marka:</b> ${IF.esc(data.marka || '-')} &nbsp;|&nbsp; <b>Transport:</b> ${IF.esc(data.transport || '-')}</div>
+                        ${data.remarks ? `<div><b>Remarks:</b> ${IF.esc(data.remarks)}</div>` : ''}
                     </div>
-                </div>
-                <div class="meta">
-                    <div><b>Party:</b> ${IF.esc(cleanPartyName)} &nbsp;|&nbsp; <b>Mob:</b> ${IF.esc(data.mob || '-')} &nbsp;|&nbsp; <b>GSTIN:</b> ${IF.esc(data.gst || '-')}</div>
-                    <div><b>Address:</b> ${IF.esc(data.address || '-')} &nbsp;|&nbsp; <b>Marka:</b> ${IF.esc(data.marka || '-')} &nbsp;|&nbsp; <b>Transport:</b> ${IF.esc(data.transport || '-')}</div>
-                    ${data.remarks ? `<div><b>Remarks:</b> ${IF.esc(data.remarks)}</div>` : ''}
-                </div>
-                <table>
-                    <thead>
-                        <tr>
-                            <th style="width:42px;">#</th>
-                            <th>Design / Particulars</th>
-                            <th style="width:95px; text-align:right;">Qty (Pcs)</th>
-                            ${hasAnyRate ? '<th style="width:85px; text-align:right;">Rate (₹)</th><th style="width:110px; text-align:right;">Amount (₹)</th>' : ''}
-                        </tr>
-                    </thead>
-                    <tbody>
-                        ${items.map((i, idx) => `<tr>
-                            <td>${idx + 1}</td>
-                            <td><b>${IF.esc(i.name)}</b></td>
-                            <td style="text-align:right;"><b>${i.qty}</b></td>
-                            ${hasAnyRate ? `<td style="text-align:right;">${IF.num(i.rate) || '-'}</td><td style="text-align:right;">${IF.num(i.rate) ? (IF.num(i.qty) * IF.num(i.rate)).toLocaleString('en-IN') : '-'}</td>` : ''}
-                        </tr>`).join('')}
-                    </tbody>
-                    <tfoot>
-                        <tr>
-                            <th colspan="2">TOTAL (${items.length} Items)</th>
-                            <th style="text-align:right;">${totPcs} Pcs</th>
-                            ${hasAnyRate ? `<th></th><th style="text-align:right;">${totAmt ? '₹ ' + totAmt.toLocaleString('en-IN') : ''}</th>` : ''}
-                        </tr>
-                    </tfoot>
-                </table>
-                <div class="sign">
-                    <span>Receiver's Signature</span>
-                    <span><b>For ${IF.esc(firmName)}</b></span>
+                    <table class="dc-tbl">
+                        <thead>
+                            <tr>
+                                <th style="width:42px;">#</th>
+                                <th>Design / Particulars</th>
+                                <th style="width:95px; text-align:right;">Qty (Pcs)</th>
+                                ${hasAnyRate ? '<th style="width:85px; text-align:right;">Rate (₹)</th><th style="width:110px; text-align:right;">Amount (₹)</th>' : ''}
+                            </tr>
+                        </thead>
+                        <tbody>
+                            ${items.map((i, idx) => `<tr>
+                                <td>${idx + 1}</td>
+                                <td><b>${IF.esc(i.name)}</b></td>
+                                <td style="text-align:right;"><b>${i.qty}</b></td>
+                                ${hasAnyRate ? `<td style="text-align:right;">${IF.num(i.rate) || '-'}</td><td style="text-align:right;">${IF.num(i.rate) ? (IF.num(i.qty) * IF.num(i.rate)).toLocaleString('en-IN') : '-'}</td>` : ''}
+                            </tr>`).join('')}
+                        </tbody>
+                        <tfoot>
+                            <tr>
+                                <th colspan="2">TOTAL (${items.length} Items)</th>
+                                <th style="text-align:right;">${totPcs} Pcs</th>
+                                ${hasAnyRate ? `<th></th><th style="text-align:right;">${totAmt ? '₹ ' + totAmt.toLocaleString('en-IN') : ''}</th>` : ''}
+                            </tr>
+                        </tfoot>
+                    </table>
+                    <div class="sign">
+                        <span>Receiver's Signature</span>
+                        <span><b>For ${IF.esc(firmName)}</b></span>
+                    </div>
                 </div>
             </div>
 
-            <div class="box page-break">
-                <div class="hd">
-                    <div>
-                        <small style="font-weight:800; color:#5A2E3C; letter-spacing:0.6px;">PACKING SLIP</small>
-                        <div style="font-size:24px; font-weight:800; margin-top:2px;">TO: ${IF.esc(toCity)}</div>
+            <div class="ps-page">
+                <div class="ps-box">
+                    <div class="ps-top">
+                        <div class="ps-tag">PACKING SLIP</div>
                     </div>
-                    <div style="text-align:right; font-size:12.5px; line-height:1.5;">
-                        <div>Challan: <b>${IF.esc(data.no || '-')}</b></div>
-                        <div>Marka: <b>${IF.esc(data.marka || '-')}</b></div>
-                        <div>Date: <b>${IF.esc(IF.fmtDate(data.date || IF.today()))}</b></div>
+
+                    <div class="ps-hero">
+                        <div class="ps-hcard">
+                            <div class="ps-lbl">TO (STATION / CITY)</div>
+                            <div class="ps-city">${IF.esc(toCity)}</div>
+                        </div>
+                        <div class="ps-hcard">
+                            <div class="ps-lbl">FROM</div>
+                            <div class="ps-from">${IF.esc(slipFromText)}</div>
+                        </div>
                     </div>
+
+                    <div class="ps-sub">
+                        <div class="ps-icard">
+                            <div class="ps-lbl">CHALLAN NO.</div>
+                            <div class="ps-big">${IF.esc(data.no || '-')}</div>
+                        </div>
+                        <div class="ps-icard">
+                            <div class="ps-lbl">MARKA</div>
+                            <div class="ps-big">${IF.esc(data.marka || '-')}</div>
+                        </div>
+                        <div class="ps-icard">
+                            <div class="ps-lbl">TRANSPORT</div>
+                            <div class="ps-med">${IF.esc(data.transport || '-')}</div>
+                        </div>
+                    </div>
+
+                    <table class="ps-tbl">
+                        <thead>
+                            <tr>
+                                <th style="width:65px;">#</th>
+                                <th>ITEM / DESIGN</th>
+                                <th class="pcs">PCS</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            ${items.map((i, idx) => `<tr><td>${idx + 1}</td><td><b>${IF.esc(i.name)}</b></td><td class="pcs">${i.qty}</td></tr>`).join('')}
+                        </tbody>
+                    </table>
+
+                    <div class="ps-spacer"></div>
+
+                    <div class="ps-tot">
+                        <span>TOTAL PCS</span>
+                        <span>${totPcs} PCS</span>
+                    </div>
+
+                    ${data.remarks ? `<div class="ps-rem">REMARKS: ${IF.esc(data.remarks)}</div>` : ''}
                 </div>
-                <div class="meta">
-                    ${showPartyOnSlip ? `<div><b>PARTY:</b> ${IF.esc(cleanPartyName)}</div>` : ''}
-                    <div><b>FROM:</b> ${IF.esc(slipFromText)}</div>
-                    ${data.transport ? `<div><b>TRANSPORT:</b> ${IF.esc(data.transport)}</div>` : ''}
-                    ${data.remarks ? `<div><b>REMARKS:</b> ${IF.esc(data.remarks)}</div>` : ''}
-                </div>
-                <table>
-                    <thead><tr><th style="width:45px;">#</th><th>Item / Design</th><th style="width:110px; text-align:right;">Pcs</th></tr></thead>
-                    <tbody>${items.map((i, idx) => `<tr><td>${idx + 1}</td><td><b>${IF.esc(i.name)}</b></td><td style="text-align:right;"><b>${i.qty}</b></td></tr>`).join('')}</tbody>
-                    <tfoot><tr><th colspan="2">TOTAL PCS</th><th style="text-align:right;">${totPcs} Pcs</th></tr></tfoot>
-                </table>
             </div>
             <script>window.onload=function(){window.focus();window.print();setTimeout(()=>window.close(),600);};<\/script>
         </body></html>`;
@@ -1171,7 +1213,6 @@
             firmId: s.selFirmId,
             firmName: document.getElementById('ch-firm')?.value || '',
             slipFrom: (document.getElementById('ch-slip-from')?.value || '').trim(),
-            slipShowParty: Boolean(document.getElementById('ch-slip-party')?.checked ?? true),
             partyId: s.selPartyId,
             partyName: document.getElementById('ch-party')?.value || '',
             city: p.city || prevRec?.city || '',
