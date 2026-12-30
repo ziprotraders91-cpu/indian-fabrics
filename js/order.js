@@ -837,7 +837,7 @@
     }
 
     /* ========================================================================
-       4. SAVE, DELETE & CLEAN A4 ORDER PRINT (NO URL / NO TIME HEADER)
+       4. SAVE, DELETE & CLEAN FULL-WIDTH A4 ORDER PRINT
     ======================================================================== */
     IF.ofAskSave = () => {
         const partyTxt = (document.getElementById('of-party')?.value || '').trim();
@@ -972,58 +972,106 @@
         const emailVal = data.firmEmail || getFirmEmail(fObj);
         const tot = calcOrderTotals(data.items || [], data.billDisc, data.totalRate);
         const showAmt = Boolean(data.showTotalInPrint) && (tot.netTotal > 0 || tot.gross > 0);
+        const firmTitle = data.firmName || fObj.name || 'INDIAN FABRICS';
+
         return `<html><head><title>Order #${IF.esc(data.no || '-')}</title><style>
             @page { size: A4 portrait; margin: 0; }
-            body { font-family: Inter, Arial, sans-serif; margin: 0; padding: 10mm; color: #111; box-sizing: border-box; }
-            .bk { border: 2px solid #5A2E3C; }
-            .hd { background: #FAF6F0; border-bottom: 2px solid #5A2E3C; padding: 12px 14px; display: flex; justify-content: space-between; align-items: flex-start; }
-            .gr { display: grid; grid-template-columns: 1fr 215px; }
-            .mn { border-right: 1.5px solid #5A2E3C; display: flex; flex-direction: column; }
+            * { box-sizing: border-box; }
+            body { font-family: Inter, Arial, sans-serif; margin: 0; padding: 10mm; color: #111; }
+            .bk { border: 2px solid #5A2E3C; min-height: 274mm; display: flex; flex-direction: column; }
+            .hd { background: #FAF6F0; border-bottom: 2px solid #5A2E3C; padding: 12px 16px; display: flex; justify-content: space-between; align-items: flex-start; }
+            .meta-band { display: grid; grid-template-columns: 1.15fr 0.85fr; border-bottom: 2px solid #5A2E3C; background: #fff; }
+            .meta-party { padding: 10px 14px; border-right: 1.5px solid #5A2E3C; font-size: 12px; line-height: 1.55; }
+            .meta-info { display: grid; grid-template-columns: 1fr 1fr; font-size: 11.5px; }
+            .meta-cell { padding: 6px 10px; border-bottom: 1px solid #d9b86c; border-right: 1px solid #d9b86c; line-height: 1.4; }
+            .meta-cell:nth-child(2n) { border-right: none; }
+            .meta-cell.no-bb { border-bottom: none; }
             table { width: 100%; border-collapse: collapse; }
-            th, td { border: 1px solid #d9b86c; padding: 6px 7px; font-size: 11.5px; text-align: left; }
-            th { background: #FAF6F0; color: #5A2E3C; font-weight: 800; }
-            .sb { border-bottom: 1px solid #d9b86c; padding: 7px 10px; font-size: 12px; line-height: 1.45; }
+            th, td { border: 1px solid #d9b86c; padding: 7px 8px; font-size: 12px; text-align: left; vertical-align: top; }
+            th { background: #FAF6F0; color: #5A2E3C; font-weight: 800; border-top: none; }
+            .bk-spacer { flex: 1; min-height: 20px; }
+            .bk-foot { border-top: 1.5px solid #5A2E3C; background: #FAF6F0; padding: 10px 14px; font-size: 12px; }
+            .bk-signs { display: flex; justify-content: space-between; margin-top: 32px; font-size: 11.5px; font-weight: 700; color: #5A2E3C; }
         </style></head><body>
             <div class="bk">
                 <div class="hd">
                     <div>
-                        <strong style="font-size:20px; color:#5A2E3C;">${IF.esc(data.firmName || fObj.name || 'INDIAN FABRICS')}</strong>
-                        <div style="font-size:11.5px; margin-top:3px;">GSTIN: ${IF.esc(fObj.gst || '-')} · ${IF.esc([fObj.address, fObj.city].filter(Boolean).join(', '))}</div>
+                        <strong style="font-size:21px; color:#5A2E3C; letter-spacing:0.4px;">${IF.esc(firmTitle)}</strong>
+                        <div style="font-size:11.5px; margin-top:3px;">GSTIN: ${IF.esc(fObj.gst || '-')} &nbsp;|&nbsp; ${IF.esc([fObj.address, fObj.city].filter(Boolean).join(', ') || '-')}</div>
                     </div>
                     <div style="text-align:right;">
-                        <strong style="color:#5A2E3C; font-size:15px;">ORDER FORM</strong>
+                        <strong style="color:#5A2E3C; font-size:16px; letter-spacing:0.8px;">ORDER FORM</strong>
                         <div style="font-size:11.5px; margin-top:3px;">Mob: ${IF.esc(fObj.mob || '-')}</div>
                         ${emailVal ? `<div style="font-size:11px; margin-top:2px;">Email: ${IF.esc(emailVal)}</div>` : ''}
                     </div>
                 </div>
-                <div class="gr">
-                    <div class="mn">
-                        <div class="sb"><b>M/s.:</b> ${IF.esc(data.partyName || '-')}<br><small>${IF.esc(data.partyAddress || '-')} | Mob: ${IF.esc(data.partyMob || '-')}</small></div>
-                        <table>
-                            <thead><tr><th style="width:32px;">S.No</th><th>Particulars</th><th style="width:94px;">Qnty / Pcs</th><th style="width:50px;">Rate</th><th style="width:48px;">Disc</th><th style="width:74px;">Fold</th><th style="width:105px;">Cancel</th>${showAmt ? '<th style="width:66px;text-align:right;">Amt</th>' : ''}</tr></thead>
-                            <tbody>${(data.items || []).map((r, i) => {
-                                const rt = IF.num(r.rate);
-                                const lg = IF.num(r.qty) * rt;
-                                const ln = Math.max(0, lg - parseDiscAmt(r.disc, lg, r.qty, true));
-                                return `<tr><td>${i + 1}</td><td><b>${IF.esc(r.name)}</b></td><td>${formatItemQtyHTML(r)}</td><td>${rt > 0 ? rt : '-'}</td><td>${IF.esc(r.disc || '-')}</td><td>${IF.esc(r.fold || '-')}</td><td><b>${IF.esc(r.cancel)}</b></td>${showAmt ? `<td style="text-align:right;">${ln > 0 ? `₹${ln.toFixed(0)}` : '-'}</td>` : ''}</tr>`;
-                            }).join('')}</tbody>
-                            <tfoot>
-                                <tr><th colspan="2">TOTAL (${(data.items || []).length} Items)</th><th colspan="5">${IF.esc(tot.unitSummary)}</th>${showAmt ? `<th style="text-align:right;">${tot.subTotal > 0 ? `₹${tot.subTotal.toFixed(0)}` : '-'}</th>` : ''}</tr>
-                                ${showAmt && data.billDisc ? `<tr><th colspan="7" style="text-align:right;">Less Bill Discount (${IF.esc(data.billDisc)}):</th><th style="text-align:right;">- ₹${tot.billDiscAmt.toFixed(0)}</th></tr>` : ''}
-                                ${showAmt ? `<tr><th colspan="7" style="text-align:right;">TOTAL RATE / NET AMOUNT:</th><th style="text-align:right;">₹${tot.netTotal.toFixed(0)}</th></tr>` : ''}
-                            </tfoot>
-                        </table>
+
+                <div class="meta-band">
+                    <div class="meta-party">
+                        <div style="font-size:10.5px; font-weight:800; color:#5A2E3C; text-transform:uppercase;">Party / Buyer Details</div>
+                        <div style="font-size:14px; font-weight:800; margin-top:2px;">M/s. ${IF.esc(data.partyName || '-')}</div>
+                        <div>${IF.esc(data.partyAddress || '-')}</div>
+                        <div><b>Mob:</b> ${IF.esc(data.partyMob || '-')} &nbsp;|&nbsp; <b>GSTIN:</b> ${IF.esc(data.gst || '-')}</div>
                     </div>
-                    <div>
-                        <div class="sb"><b>No:</b> ${IF.esc(data.no)} &nbsp;|&nbsp; <b>Date:</b> ${IF.esc(IF.fmtDate(data.date))}</div>
-                        <div class="sb"><b>TIN/GST:</b> ${IF.esc(data.gst || '-')}</div>
-                        <div class="sb"><b>Marka:</b> ${IF.esc(data.marka || '-')}</div>
-                        <div class="sb"><b>Transport:</b> ${IF.esc(data.transport || '-')}</div>
-                        <div class="sb"><b>Agent:</b> ${IF.esc(data.agent || '-')}</div>
-                        <div class="sb"><b>Pack:</b> ${IF.esc(data.pack || '-')}${data.fold ? ` &nbsp;|&nbsp; <b>Fold:</b> ${IF.esc(data.fold)}` : ''}</div>
-                        ${data.billDisc ? `<div class="sb"><b>Bill Disc:</b> ${IF.esc(data.billDisc)}</div>` : ''}
-                        ${showAmt && tot.manualNum > 0 ? `<div class="sb"><b>Total Rate:</b> ₹${tot.manualNum.toFixed(0)}</div>` : ''}
-                        <div class="sb" style="border-bottom:none;"><b>Remarks:</b> ${IF.esc(data.remarks || '-')}</div>
+                    <div class="meta-info">
+                        <div class="meta-cell"><b>Order No.:</b><br>${IF.esc(data.no || '-')}</div>
+                        <div class="meta-cell"><b>Date:</b><br>${IF.esc(IF.fmtDate(data.date))}</div>
+                        <div class="meta-cell"><b>Marka:</b><br>${IF.esc(data.marka || '-')}</div>
+                        <div class="meta-cell"><b>Transport:</b><br>${IF.esc(data.transport || '-')}</div>
+                        <div class="meta-cell ${!data.billDisc ? 'no-bb' : ''}"><b>Agent:</b><br>${IF.esc(data.agent || '-')}</div>
+                        <div class="meta-cell ${!data.billDisc ? 'no-bb' : ''}"><b>Pack / Fold:</b><br>${IF.esc(data.pack || '-')}${data.fold ? ` · ${IF.esc(data.fold)}` : ''}</div>
+                        ${data.billDisc ? `<div class="meta-cell no-bb" style="grid-column:span 2; border-right:none;"><b>Bill Disc:</b> ${IF.esc(data.billDisc)}</div>` : ''}
+                    </div>
+                </div>
+
+                <table>
+                    <thead>
+                        <tr>
+                            <th style="width:40px; text-align:center;">S.No</th>
+                            <th>Particulars / Design</th>
+                            <th style="width:125px;">Qnty / Pcs</th>
+                            <th style="width:68px;">Rate</th>
+                            <th style="width:62px;">Disc</th>
+                            <th style="width:95px;">Fold</th>
+                            <th style="width:140px;">Cancel</th>
+                            ${showAmt ? '<th style="width:82px; text-align:right;">Amt</th>' : ''}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${(data.items || []).map((r, i) => {
+                            const rt = IF.num(r.rate);
+                            const lg = IF.num(r.qty) * rt;
+                            const ln = Math.max(0, lg - parseDiscAmt(r.disc, lg, r.qty, true));
+                            return `<tr>
+                                <td style="text-align:center;">${i + 1}</td>
+                                <td><b>${IF.esc(r.name)}</b></td>
+                                <td>${formatItemQtyHTML(r)}</td>
+                                <td>${rt > 0 ? rt : '-'}</td>
+                                <td>${IF.esc(r.disc || '-')}</td>
+                                <td>${IF.esc(r.fold || '-')}</td>
+                                <td><b>${IF.esc(r.cancel)}</b></td>
+                                ${showAmt ? `<td style="text-align:right;">${ln > 0 ? `₹${ln.toFixed(0)}` : '-'}</td>` : ''}
+                            </tr>`;
+                        }).join('')}
+                    </tbody>
+                    <tfoot>
+                        <tr>
+                            <th colspan="2">TOTAL (${(data.items || []).length} Items)</th>
+                            <th colspan="5">${IF.esc(tot.unitSummary)}</th>
+                            ${showAmt ? `<th style="text-align:right;">${tot.subTotal > 0 ? `₹${tot.subTotal.toFixed(0)}` : '-'}</th>` : ''}
+                        </tr>
+                        ${showAmt && data.billDisc ? `<tr><th colspan="7" style="text-align:right;">Less Bill Discount (${IF.esc(data.billDisc)}):</th><th style="text-align:right;">- ₹${tot.billDiscAmt.toFixed(0)}</th></tr>` : ''}
+                        ${showAmt ? `<tr><th colspan="7" style="text-align:right;">TOTAL RATE / NET AMOUNT:</th><th style="text-align:right;">₹${tot.netTotal.toFixed(0)}</th></tr>` : ''}
+                    </tfoot>
+                </table>
+
+                <div class="bk-spacer"></div>
+
+                <div class="bk-foot">
+                    <div><b>Remarks:</b> ${IF.esc(data.remarks || '-')}</div>
+                    <div class="bk-signs">
+                        <span>Party / Agent Signature: ____________________</span>
+                        <span>For ${IF.esc(firmTitle)}: ____________________</span>
                     </div>
                 </div>
             </div>
